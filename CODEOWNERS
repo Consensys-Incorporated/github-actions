@@ -6,3 +6,4 @@
 .github/workflows/test_*.yml  @Consensys-Incorporated/ocap-kernel-admins @Consensys-Incorporated/protocols-dso @Consensys-Incorporated/documentation-admins
 check-skip-merge-queue/  @Consensys-Incorporated/ocap-kernel-admins @Consensys-Incorporated/protocols-dso @Consensys-Incorporated/documentation-admins
 node-checkout-and-setup/  @Consensys-Incorporated/ocap-kernel-admins @Consensys-Incorporated/protocols-dso @Consensys-Incorporated/documentation-admins
+npm-publish-release/  @Consensys-Incorporated/ocap-kernel-admins @Consensys-Incorporated/protocols-dso @Consensys-Incorporated/documentation-admins
