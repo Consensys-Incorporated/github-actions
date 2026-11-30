@@ -44,15 +44,24 @@ if [[ ! "$BEFORE" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]]; then
   exit 1
 fi
 
-# Fetch BEFORE in case the push contained more than one commit. The checkout
-# doesn't persist credentials, so a private repository needs the token. It is
-# exported in a subshell for this one command (not argv, not .git/config), as
-# config entries appended after any GIT_CONFIG_* entries already set. The empty
-# value first clears any header configured for the same URL key, as
-# actions/checkout's is, so only one Authorization header is sent. A header the
-# caller configured for a more specific URL (e.g. the repository's) takes
-# precedence over this one.
+# Fetches BEFORE, which is missing when the push contained more than one
+# commit. In a shallow clone (the action's checkout), only that commit is
+# fetched (--depth=1): the script reads only its package.json. A full clone
+# (possible with skip-checkout) is fetched into without --depth, since --depth
+# would make it shallow, which could affect the caller's later steps.
+#
+# The checkout doesn't persist credentials, so a private repository needs the
+# token. It is exported in a subshell for this one command (not argv, not
+# .git/config), as config entries appended after any GIT_CONFIG_* entries
+# already set. The empty value first clears any header configured for the same
+# URL key, as actions/checkout's is, so only one Authorization header is sent.
+# A header the caller configured for a more specific URL (e.g. the
+# repository's) takes precedence over this one.
 fetch_before() {
+  local fetch_args=(--quiet)
+  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+    fetch_args+=(--depth=1)
+  fi
   # Keep the credential out of the RUNNER_DEBUG trace.
   local xtrace=false
   if [[ "$-" == *x* ]]; then
@@ -61,7 +70,7 @@ fetch_before() {
   fi
   if [[ -z "${GITHUB_TOKEN:-}" ]]; then
     local status=0
-    git fetch --quiet origin "$BEFORE" || status=$?
+    git fetch "${fetch_args[@]}" origin "$BEFORE" || status=$?
     if [[ "$xtrace" == true ]]; then
       set -x
     fi
@@ -76,7 +85,7 @@ fetch_before() {
     export GIT_CONFIG_COUNT=$((n + 2))
     export "GIT_CONFIG_KEY_$n=$key" "GIT_CONFIG_VALUE_$n="
     export "GIT_CONFIG_KEY_$((n + 1))=$key" "GIT_CONFIG_VALUE_$((n + 1))=AUTHORIZATION: basic $auth"
-    git fetch --quiet origin "$BEFORE"
+    git fetch "${fetch_args[@]}" origin "$BEFORE"
   ) || status=$?
   if [[ "$xtrace" == true ]]; then
     set -x
@@ -84,12 +93,10 @@ fetch_before() {
   return "$status"
 }
 
-# BEFORE may still be present if the fetch fails (it is HEAD^ for a
-# single-commit push with fetch-depth 2).
-if ! fetch_before; then
-  if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-    echo "::warning::Could not fetch $BEFORE; using the copy already in the repository."
-  else
+# For a single-commit push, BEFORE is HEAD^ and already in the checkout
+# (fetch-depth 2), so there is nothing to fetch and the token is not used.
+if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+  if ! fetch_before; then
     echo "::error::Could not fetch $BEFORE."
     exit 1
   fi

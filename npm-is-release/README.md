@@ -8,7 +8,9 @@ Ported from [`MetaMask/action-is-release`](https://github.com/MetaMask/action-is
 (MIT; see [NOTICE](NOTICE)). Differences: prefixes are matched literally (upstream matched them as regular
 expressions, so `Release 1.2.0` also matched `Release 1x2y0`); prefixes may also be separated by
 newlines, whitespace around them is trimmed and empty ones are ignored; the checkout does not
-persist credentials, and `github-token` is passed only to the fetch of `before`; `before` must be a
+persist credentials, and `github-token` is passed only to the fetch of `before`; `before` is
+fetched only if it is missing, and in a shallow clone without its ancestors (upstream always
+fetched it, with all its ancestors); `before` must be a
 full commit SHA (upstream passed any value to `git fetch`, where one starting with `-` is read as
 an option); both versions must be valid semver, or the action fails (upstream compared any values,
 including a missing version); the current version is read from the committed `package.json` at
@@ -49,7 +51,7 @@ jobs:
 | `commit-starts-with` | `''`                         | Prefixes separated by commas or newlines; `[version]` is replaced by the new version. If empty, a version change alone makes a release. |
 | `commit-message`     | `''`                         | Message to check instead of the subject of the checked-out commit.                                                      |
 | `before`             | `${{ github.event.before }}` | The full SHA (40 or 64 hexadecimal characters) of the commit to compare with.                                           |
-| `github-token`       | `${{ github.token }}`        | Used only to fetch `before` (private repositories, multi-commit pushes). Not stored in `.git/config`.                   |
+| `github-token`       | `${{ github.token }}`        | Used only to fetch `before` when it is missing (private repositories, multi-commit pushes). Not stored in `.git/config`. |
 | `skip-checkout`      | `false`                      | Reuse the caller's checkout. `before` must be reachable or fetchable from it. Uncommitted changes are ignored.          |
 
 ## Outputs
@@ -62,8 +64,10 @@ jobs:
 
 1. Unless `skip-checkout`, check out `github.sha` with `fetch-depth: 2`.
 2. Check that `before` is a full commit SHA, and fail if it is not.
-3. Fetch `before` (a push may contain more than one commit), passing `github-token` to that
-   command only. If the fetch fails but `before` is already present, continue with a warning.
+3. If `before` is not in the repository (a push may contain more than one commit), fetch it,
+   passing `github-token` to that command only, and fail if the fetch fails. In a shallow clone,
+   such as the action's checkout, fetch only that commit (`--depth=1`); a full clone is not made
+   shallow. For a single-commit push, `before` is already in the checkout, so nothing is fetched.
 4. Read the root `package.json` version at `before` and at `HEAD` (the committed file, not the
    working tree), and fail if either is missing or not valid semver. If they are equal, not a release.
 5. If `commit-starts-with` is set and the message matches none of the prefixes, not a release.
