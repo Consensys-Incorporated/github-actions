@@ -3,7 +3,8 @@
 #
 # Runs scripts/is-release.sh against fixture repositories. Each fixture has a
 # local bare origin, and the script runs in a clone with --depth 2, as
-# actions/checkout with fetch-depth: 2 leaves it.
+# actions/checkout with fetch-depth: 2 leaves it (one fixture uses a full
+# clone).
 #
 # Usage: test/fixtures.sh
 #
@@ -255,6 +256,74 @@ else
   while IFS= read -r line; do echo "    $line"; done <<<"$trace"
   echo "debug trace" >>"$FAILURES"
 fi
+
+# check <name> <command...>: the command succeeds.
+check() {
+  local check_name="$1"
+  shift
+  if "$@"; then
+    echo "ok - $check_name"
+  else
+    echo "not ok - $check_name"
+    echo "$check_name" >>"$FAILURES"
+  fi
+}
+
+not() {
+  ! "$@"
+}
+
+# has_commit <fixture> <sha>
+has_commit() {
+  git -C "$WORK/$1" cat-file -e "$2^{commit}" 2>/dev/null
+}
+
+# is_shallow <fixture>
+is_shallow() {
+  [[ "$(git -C "$WORK/$1" rev-parse --is-shallow-repository)" == true ]]
+}
+
+# A single-commit push: BEFORE is HEAD^, already in the depth-2 clone, so the
+# script doesn't fetch and doesn't use the token. The origin is unreachable,
+# so a fetch would fail.
+build_shas present '1.1.0|Initial' '1.2.0|Release 1.2.0 (#5)'
+clone present
+git -C "$WORK/present" remote set-url origin "file://$WORK/missing.git"
+: >"$WORK/git-fetch.log"
+expect true "BEFORE already present, unreachable origin" present BEFORE="${shas[0]}" COMMIT_STARTS_WITH="$OCAP_PREFIXES" \
+  GITHUB_TOKEN=secret GITHUB_SERVER_URL=https://github.example PATH="$WORK/shims:$PATH"
+check_fetch_log "BEFORE already present: no fetch, so the token is not used" ""
+check "BEFORE already present: no warning" not grep -q '^::warning::' "$WORK/present.log"
+
+# BEFORE is outside the depth-2 clone: the script fetches only that commit,
+# and the clone stays shallow.
+build_shas shallow '1.0.0|Initial' '1.1.0|Before' '1.2.0|Bump version' '1.2.0|Release 1.2.0 (#5)'
+clone shallow
+expect true "BEFORE missing from a shallow clone" shallow BEFORE="${shas[1]}" COMMIT_STARTS_WITH="$OCAP_PREFIXES"
+check "shallow clone: BEFORE is fetched" has_commit shallow "${shas[1]}"
+check "shallow clone: BEFORE's parent is not fetched" not has_commit shallow "${shas[0]}"
+check "shallow clone: the clone stays shallow" is_shallow shallow
+
+# BEFORE is missing from a full clone (here, on a branch the clone doesn't
+# have, as after a force-push): the fetch has no --depth, so the clone isn't
+# made shallow.
+build_shas full '1.1.0|Initial' '1.2.0|Release 1.2.0 (#5)'
+git -C "$WORK/full.src" checkout -q -b side "${shas[0]}"
+echo side >"$WORK/full.src/file.txt"
+git -C "$WORK/full.src" commit -q -am 'Side'
+side="$(git -C "$WORK/full.src" rev-parse HEAD)"
+git -C "$WORK/full.src" push -q "$WORK/full.git" side
+git clone -q --single-branch --branch trunk "file://$WORK/full.git" "$WORK/full"
+check "full clone: BEFORE is missing before the run" not has_commit full "$side"
+expect true "BEFORE missing from a full clone" full BEFORE="$side" COMMIT_STARTS_WITH="$OCAP_PREFIXES"
+check "full clone: BEFORE is fetched" has_commit full "$side"
+check "full clone: the clone is not made shallow" not is_shallow full
+
+# BEFORE is missing and the fetch fails.
+build_shas unreachable '1.1.0|Initial' '1.2.0|Bump version' '1.2.0|Release 1.2.0 (#5)'
+clone unreachable
+git -C "$WORK/unreachable" remote set-url origin "file://$WORK/missing.git"
+expect error "BEFORE missing and the fetch fails" unreachable BEFORE="${shas[0]}"
 
 expect error "empty BEFORE" multi BEFORE=
 # A push that creates a branch has an all-zero before SHA. Documented limitation.

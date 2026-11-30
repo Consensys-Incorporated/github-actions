@@ -78,11 +78,13 @@ action fails. Use it on pushes to an existing branch.
 
 ## Tests
 
-`test/fixtures.sh` builds fixture repositories with local origins, clones them with `--depth 2`
-and runs the script; `.github/workflows/test_npm-is-release.yml` runs it and runs the action with
-`skip-checkout`. Run against upstream's script, the fixtures give the same results except for the
-cases covering the differences above: the three literal-matching cases (including the
-pre-release version, whose `+` upstream read as a quantifier), the three prefix-list cases
-(spaces after commas, newline separators, empty prefixes), the two checks of the token passed to
-the fetch, the check that a `before` starting with `-` runs no command, the four invalid
-version cases, and the uncommitted-change case.
+`test/fixtures.sh` builds fixture repositories with local origins, clones them with `--depth 2` (one
+without, to check the fetch into a full clone) and runs the script;
+`.github/workflows/test_npm-is-release.yml` runs it and runs the action with `skip-checkout`. Run
+against upstream's script, the fixtures give the same results except for the cases covering the
+differences above: the three literal-matching cases (including the pre-release version, whose `+`
+upstream read as a quantifier), the three prefix-list cases (spaces after commas, newline
+separators, empty prefixes), the two checks of the token passed to the fetch, the three checks of
+the fetch of `before` (with `before` present, an unreachable origin doesn't fail the run and nothing
+is fetched; in a shallow clone, its ancestors are not fetched), the check that a `before` starting
+with `-` runs no command, the four invalid version cases, and the uncommitted-change case.
