@@ -194,11 +194,14 @@ function getChangedFiles(repoPath: string, baseRef: string): string[] {
   try {
     // -z: otherwise git C-quotes a path with control characters, which then
     // maps to no package, so a change could be hidden that way.
+    // --no-renames: otherwise a moved file is listed only at its new path, so
+    // moving code out of a package would not count as a change to it.
     return git(repoPath, [
       '-c',
       'core.quotePath=false',
       'diff',
       '-z',
+      '--no-renames',
       '--name-only',
       `origin/${baseRef}...HEAD`,
     ])

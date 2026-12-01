@@ -469,6 +469,24 @@ case_control_character_path_without_entry() {
   expect fail "path with \\r, without entry" "Changelog check failed for package packages/pub"
 }
 
+# git lists a moved file only at its new path unless renames are off, so the
+# package it moved out of would not count as changed.
+case_file_moved_to_another_package() {
+  monorepo "$WORK/file-moved-to-another-package"
+  git mv packages/pub/src/index.ts packages/other/src/moved.ts
+  changelog "$entry" >packages/other/CHANGELOG.md
+  commit
+  expect fail "file moved to another package, entry only there" \
+    "Changelog check failed for package packages/pub"
+}
+
+case_file_moved_out_of_workspaces() {
+  monorepo "$WORK/file-moved-out-of-workspaces"
+  git mv packages/pub/src/index.ts moved.ts
+  commit
+  expect fail "file moved out of the workspaces" "Changelog check failed for package packages/pub"
+}
+
 # The script's own warning is emitted with commands resumed, and git's
 # multi-line error in it is escaped onto one line.
 case_fetch_fails() {

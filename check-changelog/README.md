@@ -89,6 +89,8 @@ added) starting with `}` that follows a `"devDependencies":` line, and to start 
 - Changed files are listed with `core.quotePath` off and NUL-separated (`git diff -z`), so a path
   with non-ASCII or control characters still maps to its package. Upstream got such paths
   C-quoted, so they mapped to no package and a change to one was ignored.
+- Changed files are listed with `--no-renames`, so a file moved out of a package counts as a
+  change to that package. Upstream listed a moved file only at its new path.
 - Packages are identified by directory (`packages/foo`) rather than by directory name (`foo`), so
   two workspace roots with a package directory of the same name are checked separately, and a
   private package does not exempt a public one of the same name. Log messages name the directory.
