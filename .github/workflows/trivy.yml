@@ -22,7 +22,13 @@
 # cache itself, and the scheduled run on the default branch refreshes it for
 # every branch, so no separate cache workflow is needed.
 #
-# Findings are suppressed with a `.trivyignore` at the repository root.
+# Findings are suppressed with a `.trivyignore` at the repository root, or
+# the files listed in `trivyignores`.
+#
+# Set `scan-type: image` and `image-ref` to scan a published image instead of
+# the repository. Give each scan target its own `category`: uploads to one
+# category replace each other's results, and a renamed category leaves the
+# old one's alerts open, because nothing uploads to it again.
 #
 # Caller:
 #
@@ -54,6 +60,14 @@ name: trivy
 on:
   workflow_call:
     inputs:
+      scan-type:
+        description: "'fs' scans scan-ref in the repository, 'image' scans image-ref"
+        type: string
+        default: 'fs'
+      image-ref:
+        description: 'Image to scan when scan-type is image, eg `consensys/teku:develop`'
+        type: string
+        default: ''
       scan-ref:
         description: 'Path to scan, relative to the repository root'
         type: string
@@ -66,6 +80,22 @@ on:
         description: 'Comma-separated severities to report and fail on'
         type: string
         default: 'HIGH,CRITICAL'
+      ignore-unfixed:
+        description: 'Leave out findings that have no fixed version yet'
+        type: boolean
+        default: true
+      trivyignores:
+        description: 'Comma-separated ignore files relative to the repository root; empty uses .trivyignore'
+        type: string
+        default: ''
+      category:
+        description: 'Code scanning category the results upload to'
+        type: string
+        default: 'trivy'
+      timeout:
+        description: 'Trivy scan timeout, eg 15m; empty uses the Trivy default'
+        type: string
+        default: ''
       runs-on:
         description: 'Runner label'
         type: string
@@ -103,11 +133,14 @@ jobs:
       - name: Run Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
-          scan-type: 'fs'
+          scan-type: ${{ inputs.scan-type }}
           scan-ref: ${{ inputs.scan-ref }}
+          image-ref: ${{ inputs.image-ref }}
           scanners: ${{ inputs.scanners }}
           severity: ${{ inputs.severity }}
-          ignore-unfixed: true
+          ignore-unfixed: ${{ inputs.ignore-unfixed }}
+          trivyignores: ${{ inputs.trivyignores }}
+          timeout: ${{ inputs.timeout }}
           format: 'sarif'
           output: ${{ runner.temp }}/trivy-results.sarif
           limit-severities-for-sarif: true
@@ -121,7 +154,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
         with:
           sarif_file: ${{ runner.temp }}/trivy-results.sarif
-          category: trivy
+          category: ${{ inputs.category }}
 
       - name: Check findings
         shell: bash
