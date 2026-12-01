@@ -3060,6 +3060,7 @@ function getChangedFiles(repoPath, baseRef) {
       "core.quotePath=false",
       "diff",
       "-z",
+      "--no-renames",
       "--name-only",
       `origin/${baseRef}...HEAD`
     ]).split("\0").filter(Boolean);
