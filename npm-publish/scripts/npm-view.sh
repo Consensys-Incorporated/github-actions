@@ -23,10 +23,11 @@ fi
 
 # --registry pins only the URL: a proxy (HTTPS_PROXY, https_proxy,
 # npm_config_https_proxy, ...) still carries the request, and npm reports a
-# proxy's 404 as the registry's, which would send an existing package down the
-# token path. So npm runs with nothing from the environment but PATH, and with
-# empty user and global configuration files. A runner that can reach the
-# registry only through a proxy then fails the lookup, which fails the action.
+# proxy's answers as the registry's, so a proxy could make the action skip a
+# version that isn't on npm, or fail a release as never published. So npm runs
+# with nothing from the environment but PATH, and with empty user and global
+# configuration files. A runner that can reach the registry only through a
+# proxy then fails the lookup, which fails the action.
 npm_home="$(mktemp -d "${TMPDIR:-/tmp}/npm-publish-view.XXXXXX")"
 trap 'rm -rf -- "$npm_home"' EXIT
 # npm refuses to load one file as both.

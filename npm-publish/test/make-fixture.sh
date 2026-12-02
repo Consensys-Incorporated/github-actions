@@ -6,12 +6,16 @@
 # Creates a Yarn project in <dir> and installs it (with Corepack and the
 # project's own configuration, as the caller's setup step would). Kinds:
 #
-#   monorepo     public new package, public package already on npm at its
+#   monorepo     public package on npm, at a version that is not
+#                (@types/node@999.0.0), public package already on npm at its
 #                version (left-pad@1.3.0), private package, 0.0.0 package
+#   new          the monorepo fixture, plus a public package that has never
+#                been published
 #   existing     one public package that is on npm, at a version that is not
 #                (left-pad@999.0.0)
-#   polyrepo     a single public new package at the root
-#   canary       a monorepo whose Yarn plugin, yarnPath, lifecycle scripts and
+#   polyrepo     a single public package at the root, on npm at a version
+#                that is not (@types/node@999.0.0)
+#   canary       a monorepo (with @types/node@999.0.0) whose Yarn plugin, yarnPath, lifecycle scripts and
 #                `bash`, `jq`, `npm` and `yarn` bins (declared by a private
 #                workspace the package depends on) write marker files to
 #                $CANARY_DIR
@@ -30,6 +34,10 @@ kind="$1"
 dir="$2"
 YARN_VERSION=4.18.1
 NEW_PACKAGE_SCOPE="@consensys-incorporated-test"
+# On npm, at no version as high as this. The action only packs it: no fixture
+# job can publish.
+PENDING_PACKAGE="@types/node"
+PENDING_VERSION=999.0.0
 
 mkdir -p "$dir"
 cd "$dir"
@@ -54,10 +62,13 @@ yarnrc() {
 }
 
 case "$kind" in
-  monorepo | old-yarn)
+  monorepo | old-yarn | new)
     if [[ "$kind" == old-yarn ]]; then root_manifest 4.15.0; else root_manifest; fi
     yarnrc
-    pkg packages/new "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-a\", \"version\": \"1.0.0\"}"
+    pkg packages/pending "{\"name\": \"$PENDING_PACKAGE\", \"version\": \"$PENDING_VERSION\"}"
+    if [[ "$kind" == new ]]; then
+      pkg packages/new "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-a\", \"version\": \"1.0.0\"}"
+    fi
     pkg packages/published '{"name": "left-pad", "version": "1.3.0"}'
     pkg packages/private '{"name": "private-package", "version": "1.0.0", "private": true}'
     pkg packages/unversioned "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-b\", \"version\": \"0.0.0\"}"
@@ -68,8 +79,8 @@ case "$kind" in
     pkg packages/published '{"name": "left-pad", "version": "999.0.0"}'
     ;;
   polyrepo)
-    jq -n --arg yarn "yarn@$YARN_VERSION" --arg name "$NEW_PACKAGE_SCOPE/npm-publish-fixture-root" \
-      '{name: $name, version: "1.0.0", packageManager: $yarn}' >package.json
+    jq -n --arg yarn "yarn@$YARN_VERSION" --arg name "$PENDING_PACKAGE" --arg version "$PENDING_VERSION" \
+      '{name: $name, version: $version, packageManager: $yarn}' >package.json
     echo "module.exports = 1;" >index.js
     yarnrc
     ;;
@@ -117,8 +128,8 @@ EOF
     }'
     printf '#!/usr/bin/env node\nrequire("fs").writeFileSync(%s, "ran");\n' \
       "$(jq -n --arg path "$CANARY_DIR/bin" '$path')" >packages/bins/bin.js
-    pkg packages/canary "$(jq -n --arg dir "$CANARY_DIR" --arg name "$NEW_PACKAGE_SCOPE/npm-publish-fixture-canary" '{
-      name: $name, version: "999.0.0",
+    pkg packages/canary "$(jq -n --arg dir "$CANARY_DIR" --arg name "$PENDING_PACKAGE" --arg version "$PENDING_VERSION" '{
+      name: $name, version: $version,
       dependencies: {"npm-publish-fixture-bins": "workspace:*"},
       publishConfig: {registry: "https://registry.npmjs.org/"},
       scripts: {
@@ -144,7 +155,7 @@ if [[ "$kind" == canary ]]; then
   test -e "$CANARY_DIR/plugin"
   # The bins must shadow the real tools in the canary workspace, or the canary
   # proves nothing.
-  yarn workspace "$NEW_PACKAGE_SCOPE/npm-publish-fixture-canary" exec jq --version
+  yarn workspace "$PENDING_PACKAGE" exec jq --version
   test -e "$CANARY_DIR/bin"
   rm "$CANARY_DIR/bin" "$CANARY_DIR/plugin"
   mkdir -p .yarn/releases

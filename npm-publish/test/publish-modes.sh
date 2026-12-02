@@ -106,7 +106,8 @@ EOF
 # --version, `workspaces list` (prints $SHIM_WORKSPACES) and `pack --out`.
 # Prints a workflow command, as a packed file's name could. Packs and
 # publishes only through the corepack shim: plain `yarn` in a workspace runs
-# the Yarn that the workspace names.
+# the Yarn that the workspace names. Fails, without logging, in the package
+# named $SHIM_FAIL_PACKAGE.
 cat >"$SHIMS/yarn" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == "--version" ]]; then
@@ -119,6 +120,10 @@ if [[ "$1 $2" == "workspaces list" ]]; then
 fi
 if [[ -z "${SHIM_VIA_COREPACK:-}" ]]; then
   echo "yarn shim: $1 run without corepack yarn@<version>" >&2
+  exit 1
+fi
+if [[ -n "${SHIM_FAIL_PACKAGE:-}" && "$(jq -r .name package.json)" == "$SHIM_FAIL_PACKAGE" ]]; then
+  echo "yarn shim: failing in $SHIM_FAIL_PACKAGE" >&2
   exit 1
 fi
 printf 'yarn' >>"$SHIM_LOG"
@@ -155,15 +160,10 @@ PACK_DIR="$WORK/packages"
 mkdir -p "$PACK_DIR"
 TARBALL="$PACK_DIR/@test-npm-publish-modes-1.2.3.tgz"
 
-# run_publish <published: yes|no|error> [VAR=value...]: runs publish.sh in $PKG.
+# run_publish [VAR=value...]: runs publish.sh in $PKG, by default as a dry
+# run. publish.sh looks nothing up on npm: main.sh does.
 run_publish() {
-  local published="$1"
-  shift
-  case "$published" in
-    yes) echo "@test/npm-publish-modes" >"$WORK/published" ;;
-    error) echo '!error' >"$WORK/published" ;;
-    *) : >"$WORK/published" ;;
-  esac
+  : >"$WORK/published"
   : >"$WORK/shim.log"
   : >"$WORK/output"
   : >"$WORK/summary"
@@ -172,7 +172,7 @@ run_publish() {
   LOG="$(cd "$PKG" && env -u ACTIONS_ID_TOKEN_REQUEST_URL -u YARN_NPM_AUTH_TOKEN \
     PATH="$SHIMS:$PATH" SHIM_LOG="$WORK/shim.log" \
     PACK_DIR="$PACK_DIR" GITHUB_STEP_SUMMARY="$WORK/summary" \
-    PUBLISH_NPM_TAG=next DRY_RUN= REPOSITORY_VISIBILITY=public ROOT_YARN_VERSION=4.18.1 "$@" "$SCRIPTS/publish.sh" 2>&1)"
+    PUBLISH_NPM_TAG=next DRY_RUN=true REPOSITORY_VISIBILITY=public ROOT_YARN_VERSION=4.18.1 "$@" "$SCRIPTS/publish.sh" 2>&1)"
   STATUS=$?
   set -e
 }
@@ -192,7 +192,7 @@ check() {
 
 # shellcheck disable=SC2016 # Literal backticks in the summary.
 packed() {
-  ((STATUS == 0)) && grep -qxF "yarn pack --out $PACK_DIR/%s-%v.tgz [token=${1:-}]" "$WORK/shim.log" &&
+  ((STATUS == 0)) && grep -qxF "yarn pack --out $PACK_DIR/%s-%v.tgz [token=]" "$WORK/shim.log" &&
     ! grep -q 'npm publish' "$WORK/shim.log" && test -f "$TARBALL" &&
     grep -qx '### @test/npm-publish-modes' "$WORK/summary" && grep -q '^- Checksum: `[0-9a-f]\{40\}`$' "$WORK/summary" &&
     grep -q '^- Integrity: `sha512-' "$WORK/summary"
@@ -206,60 +206,32 @@ failed_with() {
   ((STATUS != 0)) && grep -qF -- "$1" <<<"$LOG" && [[ ! -s "$WORK/shim.log" ]]
 }
 
-run_publish no DRY_RUN=true YARN_NPM_AUTH_TOKEN=token
-check "dry-run true with a token packs" packed set
+run_publish
+check "dry-run true packs" packed
 
-run_publish yes DRY_RUN=true ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+run_publish ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "dry-run true with OIDC packs" packed
 
-run_publish no YARN_NPM_AUTH_TOKEN=token
-check "new package with a token: token publish, no staging or provenance" \
-  published_with 'yarn npm publish --tag next [token=set]'
-
-run_publish no
-check "new package without a token packs" packed
-
-run_publish no DRY_RUN=false
-check "new package without a token, dry-run false: fails" failed_with "'npm-token' not provided"
-
-run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc YARN_NPM_AUTH_TOKEN=token
-check "existing package with OIDC: staged publish with provenance, token unset" \
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+check "dry-run false with OIDC: staged publish with provenance" \
   published_with 'yarn npm publish --tag next --staged --provenance [token=]'
 
-run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=private
-check "existing package with OIDC in a private repository: no provenance" \
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=private
+check "dry-run false with OIDC in a private repository: no provenance" \
   published_with 'yarn npm publish --tag next --staged [token=]'
 
-run_publish yes YARN_NPM_AUTH_TOKEN=token
-check "existing package without OIDC packs (the token is not used)" packed
-
-run_publish error YARN_NPM_AUTH_TOKEN=token
-check "npm lookup error other than 404: fails without publishing" failed_with "'npm view @test/npm-publish-modes' failed"
-
-run_publish yes DRY_RUN=false YARN_NPM_AUTH_TOKEN=token
-check "existing package without OIDC, dry-run false: fails" failed_with "OIDC is not available"
-
-# A proxy could answer 404 for the registry, which would send an existing
-# package down the token path; npm view runs without the caller's proxy and
-# npm_config_* variables.
-proxies=(HTTPS_PROXY=http://proxy.invalid https_proxy=http://proxy.invalid
-  npm_config_https_proxy=http://proxy.invalid NPM_CONFIG_PROXY=http://proxy.invalid)
-run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc YARN_NPM_AUTH_TOKEN=token "${proxies[@]}"
-check "existing package with proxy variables set: still found on npm, OIDC publish" \
+# A token interferes with OIDC publishing; environment.sh unsets it.
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc YARN_NPM_AUTH_TOKEN=token
+check "a YARN_NPM_AUTH_TOKEN from the caller's job is unset before publishing" \
   published_with 'yarn npm publish --tag next --staged --provenance [token=]'
 
-for value in True yes 1; do
-  run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc DRY_RUN="$value"
-  check "dry-run '$value' fails without publishing" failed_with "'dry-run' must be 'true', 'false' or empty"
-done
+run_publish DRY_RUN=false
+check "dry-run false without OIDC: fails" failed_with "OIDC is not available"
 
-no_token_in_log() {
-  ((STATUS == 0)) && [[ -s "$WORK/shim.log" ]] && ! grep -qF -- "$1" <<<"$LOG"
-}
-run_publish no RUNNER_DEBUG=1 YARN_NPM_AUTH_TOKEN=npm_secret_value
-check "RUNNER_DEBUG=1: publish.sh doesn't print the token" no_token_in_log npm_secret_value
-run_publish yes RUNNER_DEBUG=1 YARN_NPM_AUTH_TOKEN=npm_secret_value ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-check "RUNNER_DEBUG=1, OIDC: publish.sh doesn't print the token" no_token_in_log npm_secret_value
+for value in "" True yes 1; do
+  run_publish ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc DRY_RUN="$value"
+  check "dry-run '$value' fails without publishing" failed_with "'dry-run' must be 'true' or 'false'"
+done
 
 # Yarn's output is wrapped in ::stop-commands::<token> ... ::<token>::.
 yarn_output_quoted() {
@@ -269,46 +241,53 @@ yarn_output_quoted() {
     [[ "$(grep -A 1 -xF "::stop-commands::$token" <<<"$LOG")" == "::stop-commands::$token"$'\n'"::warning::from yarn" ]] &&
     grep -qxF "::$token::" <<<"$LOG"
 }
-run_publish no
+run_publish
 check "yarn pack's output is not read as workflow commands" yarn_output_quoted
-run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "yarn npm publish's output is not read as workflow commands" yarn_output_quoted
 
-run_publish yes ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc PUBLISH_NPM_TAG='beta tag'
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc PUBLISH_NPM_TAG='beta tag'
 check "npm-tag is passed as one argument" \
   published_with 'yarn npm publish --tag beta\ tag --staged --provenance [token=]'
 
 # Yarn runs as the root's version through Corepack, never as the `yarn` that
 # the workspace's package.json would select.
-run_publish no YARN_NPM_AUTH_TOKEN=token ROOT_YARN_VERSION=4.17.0 SHIM_YARN_VERSION=4.17.0
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc ROOT_YARN_VERSION=4.17.0 SHIM_YARN_VERSION=4.17.0
 check "the root's Yarn version publishes, through corepack yarn@<version>" \
-  published_with 'yarn npm publish --tag next [token=set]'
-run_publish no YARN_NPM_AUTH_TOKEN=token ROOT_YARN_VERSION=
+  published_with 'yarn npm publish --tag next --staged --provenance [token=]'
+run_publish ROOT_YARN_VERSION=
 check "without ROOT_YARN_VERSION: fails without publishing" failed_with "ROOT_YARN_VERSION must be set"
 
 echo '{"name": "@test/npm-publish-modes", "version": "0.0.0"}' >"$PKG/package.json"
-run_publish no YARN_NPM_AUTH_TOKEN=token
+run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "version 0.0.0 is skipped" bash -c "(($STATUS == 0)) && [[ ! -s '$WORK/shim.log' ]]"
 echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
 
-# main.sh checks, in a polyrepo.
+# main.sh checks, in a polyrepo. The package is on npm, at another version,
+# unless a test says otherwise.
 run_main() {
   : >"$WORK/shim.log"
   : >"$WORK/output"
   set +e
-  LOG="$(cd "${MAIN_DIR:-$PKG}" && env -u ACTIONS_ID_TOKEN_REQUEST_URL \
+  LOG="$(cd "${MAIN_DIR:-$PKG}" && env -u ACTIONS_ID_TOKEN_REQUEST_URL -u YARN_NPM_AUTH_TOKEN \
     PATH="$SHIMS:$PATH" SHIM_LOG="$WORK/shim.log" PACK_DIR="$PACK_DIR" \
     GITHUB_OUTPUT="$WORK/output" GITHUB_STEP_SUMMARY="$WORK/summary" \
     PUBLISH_NPM_TAG=next DRY_RUN=true YARN_RC_FILENAME=.yarnrc-test.yml "$@" "$SCRIPTS/main.sh" 2>&1)"
   STATUS=$?
   set -e
 }
+echo "@test/npm-publish-modes" >"$WORK/published"
 
 run_main YARN_RC_FILENAME=
 check "missing Yarn configuration file fails" failed_with "YARN_RC_FILENAME not set"
 
 run_main PUBLISH_NPM_TAG=
 check "empty npm-tag fails" failed_with "'npm-tag' not set"
+
+for value in "" yes; do
+  run_main DRY_RUN="$value"
+  check "main.sh: dry-run '$value' fails" failed_with "'dry-run' must be 'true' or 'false'"
+done
 
 run_main SHIM_YARN_VERSION=4.15.0
 check "Yarn older than 4.16 fails" failed_with "Yarn 4.16.0 or higher is required"
@@ -323,17 +302,37 @@ check "Yarn 4.16.0 is accepted, and packs as yarn@4.16.0; packing sets dry-run=t
 run_main SHIM_YARN_VERSION='4.18.1 --help'
 check "a Yarn version that isn't MAJOR.MINOR.PATCH fails" failed_with "Unexpected Yarn version"
 
-run_main RUNNER_DEBUG=1 DRY_RUN= YARN_NPM_AUTH_TOKEN=npm_secret_value
-check "RUNNER_DEBUG=1: main.sh doesn't print the token" no_token_in_log npm_secret_value
+run_main DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=public
+check "polyrepo with OIDC: published" \
+  published_with 'yarn npm publish --tag next --staged --provenance [token=]'
 
-echo "@test/npm-publish-modes@1.2.3" >"$WORK/published"
+run_main DRY_RUN=false
+check "polyrepo, dry-run false without OIDC: fails before publishing" \
+  failed_with "OIDC is not available. Grant the job 'id-token: write'."
+
+# A package with no version on npm fails the action, dry run or not.
+: >"$WORK/published"
+for dry_run in true false; do
+  run_main DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+  check "polyrepo never published, dry-run $dry_run: fails without packing or publishing" \
+    failed_with "::error::@test/npm-publish-modes has never been published to npm"
+done
+
+printf '%s\n' "@test/npm-publish-modes" "@test/npm-publish-modes@1.2.3" >"$WORK/published"
 run_main
 check "polyrepo whose version is already on npm: nothing published, dry-run=false" \
   bash -c "(($STATUS == 0)) && grep -q 'No packages need publishing' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]] && grep -qx 'dry-run=false' '$WORK/output'" _ "$LOG"
+# A proxy could answer for the registry; npm view runs without the caller's
+# proxy and npm_config_* variables.
+proxies=(HTTPS_PROXY=http://proxy.invalid https_proxy=http://proxy.invalid
+  npm_config_https_proxy=http://proxy.invalid NPM_CONFIG_PROXY=http://proxy.invalid)
 run_main "${proxies[@]}"
 check "polyrepo whose version is already on npm, with proxy variables set: nothing published" \
   bash -c "(($STATUS == 0)) && grep -q 'No packages need publishing' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
-: >"$WORK/published"
+echo "@test/npm-publish-modes" >"$WORK/published"
+run_main "${proxies[@]}"
+check "polyrepo on npm at another version, with proxy variables set: packed" \
+  bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
 
 echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "private": true}' >"$PKG/package.json"
 run_main
@@ -344,7 +343,7 @@ echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.js
 echo '!error' >"$WORK/published"
 run_main
 check "polyrepo with an npm lookup error: fails" failed_with "failed with exit code 1"
-: >"$WORK/published"
+echo "@test/npm-publish-modes" >"$WORK/published"
 
 # Names and versions from the repository are validated before they are
 # printed or used.
@@ -368,8 +367,8 @@ check "prerelease version with build metadata is accepted" \
   bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
 echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
 
-# main.sh in a monorepo, whose public workspaces Yarn lists as c, a and b. b
-# is on npm at its version.
+# main.sh in a monorepo, whose public workspaces Yarn lists as c, a and b. All
+# three are on npm; b is on npm at its version.
 MONO="$WORK/mono"
 for name in a b c; do
   mkdir -p "$MONO/packages/$name"
@@ -379,7 +378,8 @@ echo '{"name": "root", "private": true, "workspaces": ["packages/*"]}' >"$MONO/p
 mono_workspaces='{"location":"packages/c","name":"@test/c"}
 {"location":"packages/a","name":"@test/a"}
 {"location":"packages/b","name":"@test/b"}'
-echo "@test/b@1.0.0" >"$WORK/published"
+mono_published=$'@test/a\n@test/b\n@test/b@1.0.0\n@test/c'
+echo "$mono_published" >"$WORK/published"
 
 packed_c_then_a() {
   ((STATUS == 0)) && [[ "$(grep -c '^yarn pack' "$WORK/shim.log")" == 2 ]] &&
@@ -397,8 +397,30 @@ rm -f "$PACK_DIR"/*.tgz
 MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces"
 check "monorepo: pending workspaces are packed in the order Yarn lists them" packed_c_then_a
 
-MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" DRY_RUN=false
+rm -f "$PACK_DIR"/*.tgz
+MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" SHIM_FAIL_PACKAGE=@test/c
 check "monorepo: the first failure stops the remaining workspaces" stopped_after_c
+
+MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" DRY_RUN=false
+check "monorepo, dry-run false without OIDC: fails before publishing any workspace" \
+  bash -c "(($STATUS != 0)) && grep -qF 'OIDC is not available. Grant' <<<\"\$1\" && ! grep -q 'from packages/' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
+
+# a and c have never been published: nothing is packed or published, and both
+# are listed, in order.
+printf '%s\n' "@test/b" "@test/b@1.0.0" >"$WORK/published"
+never_published_a_and_c() {
+  ((STATUS != 0)) && [[ ! -s "$WORK/shim.log" ]] && ! grep -q 'from packages/' <<<"$LOG" &&
+    [[ "$(grep -o '^::error::@test/[a-c] has never been published' <<<"$LOG")" == \
+      $'::error::@test/a has never been published\n::error::@test/c has never been published' ]] &&
+    grep -q '^::error::Nothing was published or packed' <<<"$LOG"
+}
+for dry_run in true false; do
+  rm -f "$PACK_DIR"/*.tgz
+  MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+  check "monorepo with never-published packages, dry-run $dry_run: lists them, publishes and packs nothing" \
+    never_published_a_and_c
+done
+echo "$mono_published" >"$WORK/published"
 
 # A name with a space and a quote reaches needs-publish.sh whole, which
 # rejects it.

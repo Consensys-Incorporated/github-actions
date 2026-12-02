@@ -62,11 +62,12 @@ hostile=(
   yarn_https_proxy=http://example.invalid
   yarn_npm_auth_token=other-token
   yarn_ignore_path=0
+  # The action publishes only with OIDC, which a token interferes with.
+  YARN_NPM_AUTH_TOKEN=token
 )
 
 kept=(
   YARN_IGNORE_PATH=1
-  YARN_NPM_AUTH_TOKEN=token
   YARN_RC_FILENAME=.yarnrc-test.yml
 )
 

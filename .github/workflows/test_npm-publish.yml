@@ -14,7 +14,8 @@ permissions:
 env:
   # Under $RUNNER_TEMP.
   PACK_DIR_NAME: npm-publish-packages
-  NEW_PACKAGE_TARBALL: '@consensys-incorporated-test-npm-publish-fixture-a-1.0.0.tgz'
+  # The fixtures' package that is on npm, at a version that is not.
+  PENDING_TARBALL: '@types-node-999.0.0.tgz'
 
 jobs:
   # publish.sh mode selection and main.sh checks, with yarn and npm shimmed,
@@ -32,20 +33,8 @@ jobs:
   # The remaining jobs run the action with real Yarn against fixture projects
   # built in the workspace root. None has id-token: write, so no OIDC.
   dry-run:
-    name: Dry run (${{ matrix.name }})
+    name: Dry run
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: no credentials
-            kind: monorepo
-            dry-run: ''
-            npm-token: ''
-          - name: dry-run true with a token
-            kind: monorepo
-            dry-run: 'true'
-            npm-token: not-a-real-token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -56,25 +45,22 @@ jobs:
           node-version: 24.x
           package-manager-cache: false
       - name: Build fixture
-        env:
-          KIND: ${{ matrix.kind }}
         run: |
           corepack enable
-          actions-repo/npm-publish/test/make-fixture.sh "$KIND" "$GITHUB_WORKSPACE"
+          actions-repo/npm-publish/test/make-fixture.sh monorepo "$GITHUB_WORKSPACE"
       - name: Run action
         id: action
         uses: ./actions-repo/npm-publish
         with:
-          dry-run: ${{ matrix.dry-run }}
-          npm-token: ${{ matrix.npm-token }}
-      - name: Assert only the new public package was packed
+          dry-run: true
+      - name: Assert only the pending public package was packed
         env:
           DRY_RUN: ${{ steps.action.outputs.dry-run }}
         run: |
           pack_dir="$RUNNER_TEMP/$PACK_DIR_NAME"
           ls -l "$pack_dir"
           [[ "$DRY_RUN" == "true" ]]
-          test -f "$pack_dir/$NEW_PACKAGE_TARBALL"
+          test -f "$pack_dir/$PENDING_TARBALL"
           # Already on npm at its version, private, and 0.0.0: not packed.
           [[ "$(find "$pack_dir" -maxdepth 1 -name '*.tgz' | wc -l)" -eq 1 ]]
       # The generated Yarn configuration applies only to the action's own
@@ -121,14 +107,50 @@ jobs:
           test -s "$report"
           grep -q 'left-pad' "$report"
 
-  no-credentials-fails:
-    name: dry-run false without credentials fails (${{ matrix.kind }})
+  # A package that has never been published fails the action, dry run or not,
+  # before anything is packed or published. (With dry-run false, the job has
+  # no OIDC either; publish-modes.sh checks that the never-published check
+  # comes first.)
+  never-published:
+    name: Never-published package fails (dry-run ${{ matrix.dry-run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # monorepo: a package not on npm (needs a token).
-        # existing: a package on npm at another version (needs OIDC).
+        dry-run: ['true', 'false']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: actions-repo
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Build fixture
+        run: |
+          corepack enable
+          actions-repo/npm-publish/test/make-fixture.sh new "$GITHUB_WORKSPACE"
+      - name: Run action
+        id: action
+        continue-on-error: true
+        uses: ./actions-repo/npm-publish
+        with:
+          dry-run: ${{ matrix.dry-run }}
+      - name: Assert failure without packing
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          [[ "$OUTCOME" == "failure" ]]
+          [[ -z "$(find "$RUNNER_TEMP" -name '*.tgz')" ]]
+
+  no-oidc-fails:
+    name: dry-run false without OIDC fails (${{ matrix.kind }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both have a package on npm at a version that is not.
         kind: [monorepo, existing]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -167,7 +189,7 @@ jobs:
         # registry: publishConfig.registry points elsewhere.
         # old-yarn: Yarn 4.15.0.
         # workspace-yarn, workspace-dev-engines: a workspace names Yarn 1.
-        # invalid dry-run: rejected before anything runs.
+        # invalid or empty dry-run: rejected before anything runs.
         include:
           - kind: registry
             dry-run: 'true'
@@ -179,6 +201,9 @@ jobs:
             dry-run: 'true'
           - kind: monorepo
             dry-run: 'yes'
+            before-sanitize: true
+          - kind: monorepo
+            dry-run: ''
             before-sanitize: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -239,12 +264,14 @@ jobs:
       - name: Run action
         id: action
         uses: ./actions-repo/npm-publish
+        with:
+          dry-run: true
       - name: Assert the root package was packed
         env:
           DRY_RUN: ${{ steps.action.outputs.dry-run }}
         run: |
           [[ "$DRY_RUN" == "true" ]]
-          test -f "$RUNNER_TEMP/$PACK_DIR_NAME/@consensys-incorporated-test-npm-publish-fixture-root-1.0.0.tgz"
+          test -f "$RUNNER_TEMP/$PACK_DIR_NAME/$PENDING_TARBALL"
 
   # No repository code runs: not the .yarnrc.yml plugin, not yarnPath, not
   # lifecycle scripts, not bins that shadow the tools the action runs; and
@@ -275,14 +302,14 @@ jobs:
         run: |
           {
             echo "npm_config_registry=https://example.invalid/"
-            echo "npm_config_@consensys-incorporated:registry=https://example.invalid/"
+            echo "npm_config_@types:registry=https://example.invalid/"
           } >>"$GITHUB_ENV"
       # Control: npm uses them unless told otherwise.
       - name: Check that npm_config_registry applies
         working-directory: /tmp
         run: |
           [[ "$(npm config get registry)" == "https://example.invalid/" ]]
-          [[ "$(npm config get @consensys-incorporated:registry)" == "https://example.invalid/" ]]
+          [[ "$(npm config get @types:registry)" == "https://example.invalid/" ]]
       # As an earlier step in a caller's job could. Later steps of this job
       # clear it. (The runner refuses NODE_OPTIONS from $GITHUB_ENV.)
       - name: Set BASH_ENV in $GITHUB_ENV
@@ -324,7 +351,7 @@ jobs:
         env:
           BASH_ENV: ''
         run: |
-          tarball="$RUNNER_TEMP/$PACK_DIR_NAME/@consensys-incorporated-test-npm-publish-fixture-canary-999.0.0.tgz"
+          tarball="$RUNNER_TEMP/$PACK_DIR_NAME/$PENDING_TARBALL"
           test -f "$tarball"
           tar -O -zxf "$tarball" package/package.json |
             jq --exit-status '.scripts | (has("prepublish") or has("prepublishOnly") or has("prepack") or has("postpack")) | not'

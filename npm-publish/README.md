@@ -1,14 +1,16 @@
 # npm-publish
 
 Publishes every public workspace package whose current version is not on npm yet, from a job that
-has already checked out the release commit and restored its build output. Packages already on npm
-are published with OIDC (npm trusted publishing), staged, with provenance for public
-repositories; a package's first publish uses `npm-token`. Without a usable credential, the
-packages are packed instead (a dry run), with a diff report against the latest published version.
-The repository cannot run code while publishing.
+has already checked out the release commit and restored its build output. Packages are published
+only with OIDC ([npm trusted publishing](https://docs.npmjs.com/trusted-publishers)), staged,
+with provenance for public repositories. There is no token input. Every package to publish must
+already be on npm, with its trusted publisher configured: if one isn't on npm, the action fails
+before publishing or packing anything (see [New packages](#new-packages)). With `dry-run: true`,
+the packages are packed instead, with a diff report against the latest published version. The
+repository cannot run code while publishing.
 
 Ported from [`MetaMask/action-npm-publish`](https://github.com/MetaMask/action-npm-publish) v7
-(MIT; see [NOTICE](NOTICE)). Requires Yarn 4.16 or later.
+(MIT; see [NOTICE](NOTICE)), with the OIDC-only publishing of its v8. Requires Yarn 4.16 or later.
 The dry run's `pkdiff` report needs npm 7 or later, as shipped with Node 16 and later.
 
 ## Usage
@@ -47,8 +49,12 @@ jobs:
       - uses: Consensys-Incorporated/github-actions/npm-publish@<sha> # <tag>
         with:
           dry-run: false
-          npm-token: ${{ secrets.NPM_TOKEN }}
 ```
+
+The dry-run job deliberately has no `id-token: write`: it runs before the environment's approval,
+and an OIDC token can be exchanged at npm for a publish credential. The workflow file name and the
+publish job's environment must match each package's trusted publisher on npm (see
+[Trusted publishers](#trusted-publishers)).
 
 Nothing from the repository may run in the publish job before this action, since code that runs
 earlier can make the action's steps run it again: through `$GITHUB_PATH` (which the action can't
@@ -59,21 +65,20 @@ the committed `yarn.lock`.
 
 ## Inputs
 
-| Input       | Default  | Description                                                                                                      |
-| ----------- | -------- | ---------------------------------------------------------------------------------------------------------------- |
-| `npm-token` |          | Used only for a package's first publish.                                                                         |
-| `dry-run`   |          | `true`: pack instead of publishing. `false`: fail when a credential is missing. Unset: pack when one is missing. |
-| `npm-tag`   | `latest` | The dist-tag. Must not be empty.                                                                                 |
+| Input     | Default  | Description                                                               |
+| --------- | -------- | ------------------------------------------------------------------------- |
+| `dry-run` |          | Required. `true`: pack instead of publishing. `false`: publish with OIDC. |
+| `npm-tag` | `latest` | The dist-tag. Must not be empty.                                          |
 
-Set `dry-run` explicitly on both jobs: with it unset, a publish job whose OIDC grant is missing
-packs and passes instead of failing. Any value of `dry-run` other than `true`, `false` or empty
-fails the action before anything else runs.
+Any value of `dry-run` other than `true` or `false`, including none, fails the action before
+anything else runs. With `dry-run: false`, a job without `id-token: write` fails instead of
+packing.
 
 ## Outputs
 
-| Output    | Description                                               |
-| --------- | --------------------------------------------------------- |
-| `dry-run` | `true` if any package was packed instead of published. |
+| Output    | Description                                                                 |
+| --------- | --------------------------------------------------------------------------- |
+| `dry-run` | `true` if any package was packed: a dry run that found packages to publish. |
 
 ## Behavior
 
@@ -89,14 +94,14 @@ fails the action before anything else runs.
    its own, so that the Publish step doesn't hold the job's `GITHUB_TOKEN`.
 3. **Publish** (`scripts/main.sh`, `publish.sh`): require Yarn ≥ 4.16. Find the public workspaces
    whose `name@version` is not on npm (skipping `0.0.0`; in a single-package repository, the root
-   unless it's private), then for each one, in the order `yarn workspaces list` prints them, run
-   `scripts/publish.sh` in its directory, stopping at the first failure. `publish.sh` runs the
-   root's Yarn version, as `corepack yarn@<version>`:
+   unless it's private). If any of them has no version on npm at all, fail, listing every such
+   package, before publishing or packing anything, with `dry-run: true` too. With
+   `dry-run: false`, fail if OIDC isn't available. Then for each package, in the order
+   `yarn workspaces list` prints them, run `scripts/publish.sh` in its directory, stopping at the
+   first failure. `publish.sh` runs the root's Yarn version, as `corepack yarn@<version>`:
    - `dry-run: true` → pack;
-   - not on npm: with a token, `yarn npm publish --tag <tag>`; without, pack (or fail if
-     `dry-run: false`);
-   - on npm: with OIDC, `yarn npm publish --tag <tag> --staged` (plus `--provenance` for a public
-     repository); without, pack (or fail if `dry-run: false`). The token is never used here.
+   - `dry-run: false` → `yarn npm publish --tag <tag> --staged`, plus `--provenance` for a public
+     repository.
    An npm lookup error other than "not found" fails the action, as does a package name that isn't
    a valid npm name, a version that isn't a strict semantic version (`v1.2.3` fails), or a
    workspace location with a control character.
@@ -111,8 +116,61 @@ The Sanitize step's changes outlast the job on a runner that is reused (self-hos
 restore `~/.yarnrc.yml`, remove the generated `.yarnrc-<random>.yml` from the checkout's parent
 directory, or restore the lifecycle scripts it removed from the checkout's manifests.
 
+## New packages
+
+OIDC can publish only a package that is already on npm, with its trusted publisher configured, so
+a package's first version can't come from this action. Instead, before the release that first
+includes a package:
+
+1. Publish an empty placeholder version, `0.0.0`, from a workstation, logged in to npm (`npm
+   login`) as a user who can publish new packages in the package's scope:
+
+   ```sh
+   path/to/github-actions/npm-publish/scripts/publish-placeholder.sh packages/new-package
+   ```
+
+   The script takes one or more package directories. It reads each package's `name`,
+   `description`, `license` and `repository`, and fails before publishing anything if a package
+   is private or is already on npm. After confirmation, it publishes `<name>@0.0.0` with
+   `--access public`, containing only `package.json` and a `README.md` that says it's a
+   placeholder, and deprecates that version. It builds and publishes the placeholder from a
+   temporary directory, so nothing from the repository runs and its `.npmrc` files don't apply.
+2. Within 2 days of the release, configure the package's trusted publisher (see
+   [Trusted publishers](#trusted-publishers)).
+3. Release as usual. The action publishes the release version with OIDC, and it becomes `latest`.
+
+The action never publishes `0.0.0`, so the placeholder can't collide with a release. If a release
+includes a package that isn't on npm yet, the action fails before publishing or packing anything,
+and names the package.
+
+## Trusted publishers
+
+Each package's trusted publisher is configured on npmjs.com, in the package's settings, under
+trusted publishing, as GitHub Actions with:
+
+- the repository's organization (or user) and name;
+- the file name of the workflow that runs: when the publish job is in a reusable workflow
+  (`workflow_call`), npm checks the **calling** workflow's file name, not the reusable one's, and
+  both workflows must grant `id-token: write`;
+- the publish job's environment (for example `npm-publish`), if it has one.
+
+The action publishes with `npm stage publish`, which a trusted publisher always allows, so its
+other allowed actions can stay off. Each package's `repository.url` must match the repository
+exactly.
+
+npm requires a new trusted publisher configuration to publish successfully within 2 days, or the
+configuration expires and must be deleted and created again. So configure a package's trusted
+publisher shortly before a release that publishes it. Once one release has published through it,
+the configuration doesn't expire. Then, optionally, under the package's publishing access, require
+two-factor authentication and disallow tokens.
+
 ## Differences from upstream
 
+- As in upstream v8, there is no `npm-token` input: packages are published only with OIDC, and
+  `dry-run` is required. Unlike upstream v8, a package that has never been published fails a dry
+  run too, before anything is packed, and
+  [`scripts/publish-placeholder.sh`](scripts/publish-placeholder.sh) publishes a placeholder for
+  it (upstream leaves the first publish to a separate process).
 - `staged-publish` and `provenance` are removed: OIDC publishes are always staged, with
   provenance for public repositories.
 - No Slack notification: upstream posts an "awaiting deployment" Slack message; this port
@@ -141,37 +199,36 @@ directory, or restore the lifecycle scripts it removed from the checkout's manif
   tarball from another registry. The report is informational only: nothing is published from it.
 - Tarballs go to `$RUNNER_TEMP/npm-publish-packages` rather than `/tmp`, so tarballs left by
   other jobs on a reused runner aren't reported or uploaded.
-- An npm lookup error other than "not found" fails the action, so a registry outage can't send an
-  existing package down the token path.
+- An npm lookup error other than "not found" fails the action, so a registry outage can't make a
+  version look unpublished, or a package look new.
 - `npm view` is given `--registry https://registry.npmjs.org`, and for a scoped package
   `--@<scope>:registry=https://registry.npmjs.org` (which `--registry` doesn't override), so that
   `npm_config_*` variables set by the caller's job or through `$GITHUB_ENV`, such as
-  `npm_config_registry`, or an `.npmrc`, can't redirect the lookup that chooses between the token
-  and OIDC. `npm view` also runs with nothing from the environment but `PATH`, and with empty user
+  `npm_config_registry`, or an `.npmrc`, can't redirect the lookups that decide what to publish.
+  `npm view` also runs with nothing from the environment but `PATH`, and with empty user
   and global configuration files, so that a proxy (`HTTPS_PROXY`, `https_proxy`,
-  `npm_config_https_proxy`, ...) set by the caller's job or through `$GITHUB_ENV` can't answer
-  "not found" for the registry and send an existing package down the token path. A runner that can
+  `npm_config_https_proxy`, ...) set by the caller's job or through `$GITHUB_ENV` can't answer for
+  the registry and make the action skip a version or fail a release as new. A runner that can
   reach the registry only through a proxy therefore fails the lookup, and with it the action.
 - A single-package repository publishes only if its root isn't private and its version isn't on
   npm yet, so re-running a release doesn't fail on an existing version.
 - Lifecycle scripts are removed from private workspaces too.
-- `dry-run` must be `true`, `false` or empty. Upstream publishes for any value other than `true`.
 - `dry-run` is `true` if any package was packed, whatever order the packages were handled in.
 - `publish.sh` runs directly in each workspace, not through `yarn workspaces foreach exec`, which
   puts the bins of the workspace and its dependencies first on `PATH`: a package declaring a
-  `bash`, `jq`, `npm` or `yarn` bin would run in place of the real tool, with the token in its
+  `bash`, `jq`, `npm` or `yarn` bin would run in place of the real tool, with OIDC in its
   environment.
 - Yarn packs and publishes as the root's version, `corepack yarn@<version>`, in every workspace, and
   a workspace other than the root that sets `packageManager` or `devEngines.packageManager` fails
   the action. Corepack runs the Yarn that the nearest `package.json` names, so a workspace naming
   Yarn 1 would get it: Yarn 1 has no `npm` command and runs `yarn npm publish` as the workspace's
-  own `npm` script, with the token or OIDC in its environment. Upstream checks the Yarn version
+  own `npm` script, with OIDC in its environment. Upstream checks the Yarn version
   only at the root.
 - `YARN_*` variables are unset in any case, not just in upper case: Yarn matches their names
   case-insensitively, so `yarn_rc_filename=.yarnrc.yml` set through `$GITHUB_ENV` would load the
   repository's `.yarnrc.yml` and its plugins, and `yarn_npm_publish_registry` would redirect the
-  publish. Only the exact names `YARN_IGNORE_PATH`, `YARN_NPM_AUTH_TOKEN` and `YARN_RC_FILENAME`
-  are kept.
+  publish. Only the exact names `YARN_IGNORE_PATH` and `YARN_RC_FILENAME` are kept, so a
+  `YARN_NPM_AUTH_TOKEN` from the caller's job, which would interfere with OIDC, is unset too.
 - `.corepack.env` is ignored: Corepack reads `COREPACK_*` variables from that file in the
   repository, and `COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=1` there lets the `packageManager` field name
   any URL as the Yarn to download and run.
@@ -181,8 +238,6 @@ directory, or restore the lifecycle scripts it removed from the checkout's manif
 - The action's steps set `BASH_ENV` and `ENV` to empty values, so that an earlier step can't make
   them run code through `$GITHUB_ENV`. The runner refuses `NODE_OPTIONS` from `$GITHUB_ENV`, so it
   can come only from the caller's own workflow, and the action leaves it alone.
-- With `RUNNER_DEBUG`, `main.sh`, `publish.sh` and `needs-publish.sh` don't trace commands
-  (`set -x`): their environment holds the token, which GitHub masks only if it came from a secret.
 - Package names, versions and workspace locations are validated (see Behavior), names and
   versions reach `xargs` NUL-separated rather than split on spaces and quotes, and Yarn's output
   while packing or publishing, which lists file names from the repository, is printed between
@@ -204,8 +259,11 @@ directory, or restore the lifecycle scripts it removed from the checkout's manif
   and its dependencies are installed from there too, at the versions and integrity hashes in
   `pkdiff/package-lock.json`, without install scripts; its diff report can follow a scope's
   registry (see above).
-- The token is used only for a package's first publish; existing packages publish only with OIDC,
-  staged and with provenance.
+- Packages are published only with OIDC, staged, with provenance for public repositories. The
+  action takes no token, and unsets `YARN_NPM_AUTH_TOKEN`. A package's first version is a
+  placeholder published from a workstation by `scripts/publish-placeholder.sh` (see
+  [New packages](#new-packages)), which builds it in a temporary directory, so no repository code
+  runs there either.
 - No manifest value is interpolated into a `run:` step, and none is printed where the runner could
   read it as a workflow command.
 
@@ -221,22 +279,28 @@ afterwards, that `pkdiff/package-lock.json` is lockfile version 3, nests `pkdiff
 under it (`pkdiff` reads `diff2html`'s files from its own `node_modules`), resolves every package to
 `https://registry.npmjs.org/` and has `pkdiff`'s `minimist` at 0.2.4, that `report.sh` runs the
 installed `pkdiff`, passes it `--registry https://registry.npmjs.org` and fails if it isn't
-installed, that an invalid `dry-run` fails, that invalid names and versions fail without being read
-as workflow commands, that Yarn's output is wrapped in `::stop-commands::`, that `RUNNER_DEBUG`
-doesn't print the token, and that a monorepo's workspaces are handled in Yarn's order and stop at
-the first failure.
+installed, that an invalid or empty `dry-run` fails, that a package that has never been published
+fails the action before anything is packed or published, with `dry-run` `true` or `false`, and that
+every such package is listed, that `dry-run: false` without OIDC fails before anything is published,
+that a `YARN_NPM_AUTH_TOKEN` from the caller's job is unset before publishing, that invalid names
+and versions fail without being read as workflow commands, that Yarn's output is wrapped in
+`::stop-commands::`, and that a monorepo's workspaces are handled in Yarn's order and stop at the
+first failure.
 `test/environment-variables.sh` tests that `scripts/environment.sh` unsets every `YARN_*` variable,
-in any case, except the action's own, and that real Corepack then ignores a `.corepack.env` that
-allows a URL as the `packageManager`. `.github/workflows/test_npm-publish.yml` runs both, and runs
-the action with real Yarn against fixture projects built by `test/make-fixture.sh`: dry runs, a dry
-run that writes a `pkdiff` report for a package on npm (with `npm_config_install_strategy=linked`
-set in `$GITHUB_ENV`), failures without credentials, a foreign registry, old Yarn, a workspace that
-names Yarn 1 through `packageManager` or `devEngines.packageManager` (rejected by the sanitize
-step), an invalid `dry-run` (rejected before the sanitize step), a polyrepo, a project whose plugin,
-`yarnPath`, lifecycle scripts and `bash`/`jq`/`npm`/`yarn` bins would write marker files, as would
-`BASH_ENV` set in `$GITHUB_ENV`, that a dry run with `npm_config_registry` and a scope's registry
-set to an unreachable host in `$GITHUB_ENV` still looks packages up on, and installs `pkdiff` from,
-`https://registry.npmjs.org`, that `YARN_*` overrides such as `YARN_NPM_REGISTRY_SERVER`, and
-lowercase ones such as `yarn_npm_publish_registry`, don't change the configuration the Publish step
-reads, that `yarn_rc_filename` doesn't load the project's `.yarnrc.yml` and its plugin, and that
+in any case, `YARN_NPM_AUTH_TOKEN` included, except the action's own, and that real Corepack then
+ignores a `.corepack.env` that allows a URL as the `packageManager`.
+`.github/workflows/test_npm-publish.yml` runs both, and runs the action with real Yarn against
+fixture projects built by `test/make-fixture.sh`, whose packages to publish are on npm at versions
+that are not (`@types/node@999.0.0`, `left-pad@999.0.0`): dry runs, a dry run that writes a `pkdiff`
+report for a package on npm (with `npm_config_install_strategy=linked` set in `$GITHUB_ENV`),
+failures for a package that has never been published (with `dry-run` `true` and `false`) and without
+OIDC, a foreign registry, old Yarn, a workspace that names Yarn 1 through `packageManager` or
+`devEngines.packageManager` (rejected by the sanitize step), an invalid or empty `dry-run` (rejected
+before the sanitize step), a polyrepo, a project whose plugin, `yarnPath`, lifecycle scripts and
+`bash`/`jq`/`npm`/`yarn` bins would write marker files, as would `BASH_ENV` set in `$GITHUB_ENV`,
+that a dry run with `npm_config_registry` and a scope's registry set to an unreachable host in
+`$GITHUB_ENV` still looks packages up on, and installs `pkdiff` from, `https://registry.npmjs.org`,
+that `YARN_*` overrides such as `YARN_NPM_REGISTRY_SERVER`, and lowercase ones such as
+`yarn_npm_publish_registry`, don't change the configuration the Publish step reads, that
+`yarn_rc_filename` doesn't load the project's `.yarnrc.yml` and its plugin, and that
 `YARN_RC_FILENAME` isn't set in the caller's later steps.
