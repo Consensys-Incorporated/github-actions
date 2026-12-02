@@ -25,13 +25,19 @@ mkdir -p "$SHIMS"
 # don't include `--registry https://registry.npmjs.org` and, for a scoped
 # <spec>, `--@<scope>:registry=https://registry.npmjs.org`: npm_config_*
 # variables from the caller's job could otherwise redirect the lookup. Fails,
-# too, if a proxy or npm_config_* variable (in any case) reaches it, or if
-# `--userconfig` and `--globalconfig` aren't empty files: a proxy could answer
-# 404 for the registry.
+# too, if a proxy or npm_config_* variable (in any case) reaches it, if
+# `--userconfig` and `--globalconfig` aren't empty files, or if it doesn't run
+# in a directory with its own package.json and no .npmrc (npm would otherwise
+# load an .npmrc from a parent directory): a proxy could answer for the
+# registry.
 cat >"$SHIMS/npm" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == "view" ]]; then
   published="$(dirname "$0")/../published"
+  if [[ ! -f package.json || -e .npmrc || "$PWD" == /tmp ]]; then
+    echo "npm shim: npm view run in $PWD, which has no package.json of its own" >&2
+    exit 1
+  fi
   if env | grep -qiE '^(https?_proxy|all_proxy|npm_config_)'; then
     echo "npm shim: proxy or npm_config_* variable in npm view's environment" >&2
     exit 1
@@ -310,11 +316,12 @@ run_main DRY_RUN=false
 check "polyrepo, dry-run false without OIDC: fails before publishing" \
   failed_with "OIDC is not available. Grant the job 'id-token: write'."
 
-# A package with no version on npm fails the action, dry run or not.
+# A package with no version on npm fails the action, dry run or not, and
+# before the OIDC check: the job has no OIDC here.
 : >"$WORK/published"
 for dry_run in true false; do
-  run_main DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-  check "polyrepo never published, dry-run $dry_run: fails without packing or publishing" \
+  run_main DRY_RUN="$dry_run"
+  check "polyrepo never published, dry-run $dry_run, no OIDC: fails as never published" \
     failed_with "::error::@test/npm-publish-modes has never been published to npm"
 done
 
@@ -414,10 +421,11 @@ never_published_a_and_c() {
       $'::error::@test/a has never been published\n::error::@test/c has never been published' ]] &&
     grep -q '^::error::Nothing was published or packed' <<<"$LOG"
 }
+# No OIDC: the never-published check comes first.
 for dry_run in true false; do
   rm -f "$PACK_DIR"/*.tgz
-  MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-  check "monorepo with never-published packages, dry-run $dry_run: lists them, publishes and packs nothing" \
+  MAIN_DIR="$MONO" run_main SHIM_WORKSPACES="$mono_workspaces" DRY_RUN="$dry_run"
+  check "monorepo with never-published packages, dry-run $dry_run, no OIDC: lists them, publishes and packs nothing" \
     never_published_a_and_c
 done
 echo "$mono_published" >"$WORK/published"

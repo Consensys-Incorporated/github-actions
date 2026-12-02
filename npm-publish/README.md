@@ -4,8 +4,10 @@ Publishes every public workspace package whose current version is not on npm yet
 has already checked out the release commit and restored its build output. Packages are published
 only with OIDC ([npm trusted publishing](https://docs.npmjs.com/trusted-publishers)), staged,
 with provenance for public repositories. There is no token input. Every package to publish must
-already be on npm, with its trusted publisher configured: if one isn't on npm, the action fails
-before publishing or packing anything (see [New packages](#new-packages)). With `dry-run: true`,
+already be on npm, with its trusted publisher configured. The action checks only the first: if a
+package isn't on npm, it fails before publishing or packing anything (see
+[New packages](#new-packages)). It can't check trusted publishers in advance (see
+[Trusted publishers](#trusted-publishers)). With `dry-run: true`,
 the packages are packed instead, with a diff report against the latest published version. The
 repository cannot run code while publishing.
 
@@ -131,10 +133,14 @@ includes a package:
 
    The script takes one or more package directories. It reads each package's `name`,
    `description`, `license` and `repository`, and fails before publishing anything if a package
-   is private or is already on npm. After confirmation, it publishes `<name>@0.0.0` with
-   `--access public`, containing only `package.json` and a `README.md` that says it's a
-   placeholder, and deprecates that version. It builds and publishes the placeholder from a
-   temporary directory, so nothing from the repository runs and its `.npmrc` files don't apply.
+   is private or has a version on npm other than `0.0.0`. After confirmation, it publishes
+   `<name>@0.0.0` with `--access public`, containing only `package.json` and a `README.md` that
+   says it's a placeholder, and deprecates that version. A package whose only version on npm is
+   `0.0.0` is only deprecated, so if a run stops partway (for example, when a one-time password
+   times out), running it again with the same arguments finishes the job. A package that fails
+   doesn't stop the others; the script lists the failures at the end. It builds and publishes the
+   placeholder in a new temporary directory, with a `package.json` of its own, so nothing from the
+   repository runs, and no `.npmrc` applies other than the user's and the global one.
 2. Within 2 days of the release, configure the package's trusted publisher (see
    [Trusted publishers](#trusted-publishers)).
 3. Release as usual. The action publishes the release version with OIDC, and it becomes `latest`.
@@ -163,6 +169,11 @@ configuration expires and must be deleted and created again. So configure a pack
 publisher shortly before a release that publishes it. Once one release has published through it,
 the configuration doesn't expire. Then, optionally, under the package's publishing access, require
 two-factor authentication and disallow tokens.
+
+The action can't check a package's trusted publisher before publishing. If it is missing, wrong
+or expired, the publish of that package fails, and the packages before it in the release have
+already been staged. Staged versions don't go live until someone approves them on npm. Fix the
+configuration and run the release again, and check which versions are staged before approving any.
 
 ## Differences from upstream
 
@@ -205,11 +216,13 @@ two-factor authentication and disallow tokens.
   `--@<scope>:registry=https://registry.npmjs.org` (which `--registry` doesn't override), so that
   `npm_config_*` variables set by the caller's job or through `$GITHUB_ENV`, such as
   `npm_config_registry`, or an `.npmrc`, can't redirect the lookups that decide what to publish.
-  `npm view` also runs with nothing from the environment but `PATH`, and with empty user
-  and global configuration files, so that a proxy (`HTTPS_PROXY`, `https_proxy`,
-  `npm_config_https_proxy`, ...) set by the caller's job or through `$GITHUB_ENV` can't answer for
-  the registry and make the action skip a version or fail a release as new. A runner that can
-  reach the registry only through a proxy therefore fails the lookup, and with it the action.
+  `npm view` also runs with nothing from the environment but `PATH`, with empty user and global
+  configuration files, and in a new private directory with an empty `package.json` of its own,
+  so that a proxy (`HTTPS_PROXY`, `https_proxy`, `npm_config_https_proxy`, ...) set by the
+  caller's job, through `$GITHUB_ENV`, or in an `.npmrc` next to a `package.json` in a shared
+  directory such as `/tmp` (npm loads that as project configuration) can't answer for the registry
+  and make the action skip a version or fail a release as new. A runner that can reach the
+  registry only through a proxy therefore fails the lookup, and with it the action.
 - A single-package repository publishes only if its root isn't private and its version isn't on
   npm yet, so re-running a release doesn't fail on an existing version.
 - Lifecycle scripts are removed from private workspaces too.
@@ -272,24 +285,32 @@ two-factor authentication and disallow tokens.
 `test/publish-modes.sh` tests mode selection with `yarn`, `corepack` and `npm` shims (the `yarn`
 shim packs and publishes only through `corepack yarn@<the root's version>`, and the `npm` shim fails
 unless `npm view` is pinned to `https://registry.npmjs.org`, with empty user and global
-configuration files and no proxy or `npm_config_*` variable in its environment), that
-`install-pkdiff.sh` runs `npm ci --ignore-scripts --install-strategy=shallow --registry
-https://registry.npmjs.org` in a new directory and fails if `diff2html` isn't nested under `pkdiff`
-afterwards, that `pkdiff/package-lock.json` is lockfile version 3, nests `pkdiff`'s dependencies
-under it (`pkdiff` reads `diff2html`'s files from its own `node_modules`), resolves every package to
-`https://registry.npmjs.org/` and has `pkdiff`'s `minimist` at 0.2.4, that `report.sh` runs the
-installed `pkdiff`, passes it `--registry https://registry.npmjs.org` and fails if it isn't
-installed, that an invalid or empty `dry-run` fails, that a package that has never been published
-fails the action before anything is packed or published, with `dry-run` `true` or `false`, and that
-every such package is listed, that `dry-run: false` without OIDC fails before anything is published,
-that a `YARN_NPM_AUTH_TOKEN` from the caller's job is unset before publishing, that invalid names
-and versions fail without being read as workflow commands, that Yarn's output is wrapped in
+configuration files, no proxy or `npm_config_*` variable in its environment, and a working directory
+with its own `package.json`), that `install-pkdiff.sh` runs `npm ci --ignore-scripts
+--install-strategy=shallow --registry https://registry.npmjs.org` in a new directory and fails if
+`diff2html` isn't nested under `pkdiff` afterwards, that `pkdiff/package-lock.json` is lockfile
+version 3, nests `pkdiff`'s dependencies under it (`pkdiff` reads `diff2html`'s files from its own
+`node_modules`), resolves every package to `https://registry.npmjs.org/` and has `pkdiff`'s
+`minimist` at 0.2.4, that `report.sh` runs the installed `pkdiff`, passes it `--registry
+https://registry.npmjs.org` and fails if it isn't installed, that an invalid or empty `dry-run`
+fails, that a package that has never been published fails the action before anything is packed or
+published, with `dry-run` `true` or `false`, before the OIDC check, and that every such package is
+listed, that `dry-run: false` without OIDC fails before anything is published, that a
+`YARN_NPM_AUTH_TOKEN` from the caller's job is unset before publishing, that invalid names and
+versions fail without being read as workflow commands, that Yarn's output is wrapped in
 `::stop-commands::`, and that a monorepo's workspaces are handled in Yarn's order and stop at the
 first failure.
+`test/publish-placeholder.sh` tests `scripts/publish-placeholder.sh` with an `npm` shim that keeps a
+fake registry and fails unless npm runs in a directory with its own `package.json`: that new
+packages are published, with only the placeholder's fields and files, to the pinned registry, and
+deprecated; that a package whose only version is `0.0.0` is only deprecated; that a package with
+another version, a private package, an invalid name, a duplicate, a refusal or no stdin fails before
+anything is done; and that a failed publish or deprecation doesn't stop the other packages, is
+listed, and is finished by running the script again.
 `test/environment-variables.sh` tests that `scripts/environment.sh` unsets every `YARN_*` variable,
 in any case, `YARN_NPM_AUTH_TOKEN` included, except the action's own, and that real Corepack then
 ignores a `.corepack.env` that allows a URL as the `packageManager`.
-`.github/workflows/test_npm-publish.yml` runs both, and runs the action with real Yarn against
+`.github/workflows/test_npm-publish.yml` runs all three, and runs the action with real Yarn against
 fixture projects built by `test/make-fixture.sh`, whose packages to publish are on npm at versions
 that are not (`@types/node@999.0.0`, `left-pad@999.0.0`): dry runs, a dry run that writes a `pkdiff`
 report for a package on npm (with `npm_config_install_strategy=linked` set in `$GITHUB_ENV`),

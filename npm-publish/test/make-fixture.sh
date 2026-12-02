@@ -19,7 +19,8 @@
 #                `bash`, `jq`, `npm` and `yarn` bins (declared by a private
 #                workspace the package depends on) write marker files to
 #                $CANARY_DIR
-#   registry     a package with publishConfig.registry set to another registry
+#   registry     a package on npm (@types/node@999.0.0) with
+#                publishConfig.registry set to another registry
 #   old-yarn     the monorepo fixture with Yarn 4.15.0
 #   workspace-yarn
 #                a public workspace whose `packageManager` names Yarn 1, which
@@ -87,7 +88,9 @@ case "$kind" in
   registry)
     root_manifest
     yarnrc
-    pkg packages/new "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-a\", \"version\": \"1.0.0\", \"publishConfig\": {\"registry\": \"https://npm.example.com/\"}}"
+    # On npm, so that without the sanitize step's registry check it would be
+    # packed, which the test catches.
+    pkg packages/pending "{\"name\": \"$PENDING_PACKAGE\", \"version\": \"$PENDING_VERSION\", \"publishConfig\": {\"registry\": \"https://npm.example.com/\"}}"
     ;;
   workspace-yarn | workspace-dev-engines)
     root_manifest
