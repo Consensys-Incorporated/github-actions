@@ -50,29 +50,3 @@ jobs:
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `up-to-date` | `true` if the pull request is first in the queue and its head commit is `identical` to or `ahead` of the merge group's base commit. `false` otherwise, and whenever a lookup fails. |
 | `pr-number`  | The pull request number, once the pull request is found.                                                                                                                            |
-
-## Differences from upstream
-
-- The inputs are `required: false`. Upstream marked them required while also giving them defaults.
-- The decision logic lives in `scripts/check-skip-merge-queue.cjs`, loaded with `require`, so it can be
-  unit-tested.
-- The comparison step is skipped when the lookup fails. `up-to-date` is still `false`.
-- The pull request's head is compared by commit SHA, not branch name. A fork's branch doesn't exist in the base
-  repository, and a branch can move between the lookup and the comparison.
-- The base is compared by the merge group's base commit SHA (`base-sha`), not the base branch name. A tag
-  with the same name as the base branch could shadow the branch, and the branch can move after the merge
-  group is built. If `base-sha` is empty, for example when the action runs outside a `merge_group` event,
-  the current tip of `base-ref` is used, named by its full `refs/heads/` ref so a tag can't shadow it.
-  That tip may differ from the commit the merge group was built on.
-- `base-ref` defaults to the merge group's base branch instead of `main`.
-- The pull request number is taken from the last `/pr-<number>-<sha>` segment of the head ref, so a base branch
-  whose name contains `/pr-<n>-` can't be mistaken for it.
-- A failed GraphQL lookup fails the step with a clear message, and the `pr-number` output is set once the pull
-  request is found.
-
-## Tests
-
-`.github/workflows/test_check-skip-merge-queue.yml` runs the unit tests in `test/` (`node --test
-'check-skip-merge-queue/test/*.test.cjs'`), which cover both decisions with a mocked API client, and runs the
-action for head refs that must yield `false`. The positive path depends on live merge-queue state
-and is not exercised by the workflow.

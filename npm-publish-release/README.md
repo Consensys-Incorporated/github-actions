@@ -102,40 +102,6 @@ release finished, for example to re-run a later failed step, succeeds without cr
 A changelog section's body is the lines after its `## [<version>]` heading, up to the next `## `
 heading or the first link reference definition, with blank lines trimmed at both ends.
 
-## Differences from upstream
-
-- Fixed versioning and the deprecated `npm-tag` input are removed. A monorepo without
-  `release.config.json` fails instead of defaulting to fixed versioning.
-- Changelog sections are extracted in awk rather than parsed and re-rendered with
-  `@metamask/auto-changelog` v3. The notes keep the file's own spacing; auto-changelog v3 put no
-  blank line after `###` headings. CRLF changelogs are read.
-- An empty changelog section for a released package fails, as an empty root section does.
-- Workspace listing supports `<dir>/*` and literal patterns only, and fails on others instead of
-  globbing them. Workspace names must be valid npm package names, `<name>@<version>` must be a
-  valid Git tag name (checked before anything is created), and workspace paths must not contain
-  control characters.
-- Tag lookups fail on errors other than HTTP 404 instead of treating every error as "not
-  released".
-- The notes are passed with `--notes-file` instead of as an argument.
-- Notes over 128 KiB fail before anything is created. Upstream exported them, and every later
-  step failed to start.
-- The action fails before creating anything if `HEAD` is not the release commit. Upstream created
-  the release at `github.sha` and tagged `HEAD` regardless. The release commit is the new
-  `release-commit` input, which defaults to `github.sha`.
-- An existing release `v<version>` at the release commit is kept instead of failing `gh release
-  create`, and existing tags at `HEAD` are kept instead of failing `git tag`, so that a re-run
-  can finish a release whose tag push failed. A monorepo re-run after the release finished
-  succeeds without creating anything; upstream failed with nothing to release.
-- The action fails if the tag `v<version>` already exists at another commit. Upstream created
-  the release anyway, and GitHub attached it to that commit.
-- The action fails if a file it reads is not committed at `HEAD` or has uncommitted changes, or
-  if any file is marked skip-worktree or assume-unchanged (a sparse checkout). Upstream read the
-  working tree as it was.
-- `repository.url` may also be a `git+https:` URL, the form npm normalizes it to.
-  Upstream required `https:`.
-- Only the new tags are pushed, by name, instead of `git push --tags`, to `GITHUB_SERVER_URL`
-  instead of a hard-coded `github.com`.
-
 ## Security
 
 - No Yarn, npm or Node.js command runs, so no repository-controlled code (Yarn plugins, scripts)
@@ -156,11 +122,3 @@ heading or the first link reference definition, with blank lines trimmed at both
   step ends, also between stop-commands markers.
 - `RELEASE_NOTES` is exported with a random delimiter, so changelog text cannot end the value
   early or set other variables.
-
-## Tests
-
-`test/fixtures.sh` tests the scripts against fixture repositories with `gh` and `git push`
-replaced by shims. `.github/workflows/test_npm-publish-release.yml` runs it, runs the action in a
-fixture workspace committed over a checkout of this repository (passing that commit as
-`release-commit`, with a `BASH_ENV` set by an earlier step, which must not run), and checks
-parity with the published `v7.0.0` release of `Consensys-Incorporated/ocap-kernel`.

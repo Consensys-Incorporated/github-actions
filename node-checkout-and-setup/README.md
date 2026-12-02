@@ -7,32 +7,7 @@ For Yarn 4 projects.
 Ported from
 [`MetaMask/action-checkout-and-setup`](https://github.com/MetaMask/action-checkout-and-setup) v3
 and replaces
-[`MetaMask/action-retry-command`](https://github.com/MetaMask/action-retry-command). Differences:
-
-- `persist-credentials` defaults to `false`.
-- High-risk jobs cannot use `cache-node-modules` (upstream's write-only cache mode is removed).
-- `fetch-depth`, `filter`, `yarn-install-max-retries` and `yarn-tarball` are removed.
-- Every boolean input must be exactly `true` or `false`.
-- Outputs are `node-modules-cache-hit`, `skipped-setup` (both always `true` or `false`) and
-  `node-version`.
-- Retries use `scripts/retry.sh`: 5 attempts, the command run directly rather than through
-  `$SHELL -c`, and no sleep after the last attempt.
-- `actions/setup-node` v7, with `package-manager-cache: false` on the first setup.
-- If the selected Node.js doesn't ship Corepack (25 and later), `corepack@0.36.0` is installed for
-  it.
-- `allow-scripts` is detected by `node_modules/.bin/allow-scripts` rather than `yarn bin`.
-- Nothing is downloaded into a workspace that is already checked out. Without `node-version`,
-  the action fails with a clear error if such a workspace has no `.nvmrc`. Upstream downloaded a
-  missing `.nvmrc`, `package.json` or `yarn.lock` there from `ref` or the triggering commit,
-  which may differ from the commit checked out, and could install from that `yarn.lock`.
-- The action fails with a clear error when there is no root `yarn.lock` or `package.json`
-  (unless `skip-install`). Without a `yarn.lock`, upstream's cache keys end in an empty hash,
-  which matches other entries by prefix; without a `package.json`, Corepack runs its default Yarn.
-- When the workspace is already a git repository, the action does not check out, and warns if
-  `ref` or `persist-credentials: true` is given. Upstream ignored them silently.
-- Whether the workspace is already a git repository is decided once, by `-e .git` in
-  `scripts/download-metadata.sh`, rather than by `hashFiles('.git')`, which hashes the whole
-  `.git` directory and treats an empty one as absent.
+[`MetaMask/action-retry-command`](https://github.com/MetaMask/action-retry-command).
 
 ## Usage
 
@@ -121,33 +96,3 @@ upstream's, and the cached paths are `.yarn/install-state.gz`, `node_modules` an
 - When the action checks out, the job token is not left in `.git/config` unless
   `persist-credentials: true`. In a workspace that was already checked out, `.git/config` is left
   as the earlier checkout set it (`actions/checkout` persists the token by default).
-
-## Tests
-
-`.github/workflows/test_node-checkout-and-setup.yml` runs the action against `test-fixture/`, a
-Yarn 4 workspace using the LavaMoat `allow-scripts` plugin. Its `allow-scripts-marker` dependency's
-allowed `postinstall` script writes `.allow-scripts-ran` in the workspace root, so tests can tell
-whether `allow-scripts` ran.
-
-A job can't observe whether a cache step was skipped, so `test/check-cache-guards.sh` checks
-`action.yml` instead: every step that can read or write the Actions cache must have
-`inputs.is-high-risk-environment == 'false'` in its `if:`, and every `actions/setup-node` step must
-set `package-manager-cache: false` or have that condition too. It uses `yq` and `jq`, which GitHub's
-Ubuntu runners include.
-
-The scripts job runs `scripts/download-metadata.sh` against the fixture branch, for a public and a
-private source. In a `git init`ed directory it must download nothing, and fail without `.nvmrc`
-unless `node-version` is given. Its `checked-out` output must be `true` with any `.git` (a
-repository, an empty directory or a file) and `false` without one; the `empty-git-dir` job checks
-that the action then neither checks out nor downloads.
-
-Annotations can't be read from inside a job, so the warning about `ref` and `persist-credentials`
-in a checked-out workspace is tested by running `scripts/warn-ignored-checkout-inputs.sh` in the
-scripts job.
-
-Some tests need a Yarn workspace at the root of a ref of this repository. They use the
-`test-fixtures/node-checkout-and-setup` branch as it is, and compare downloads with the branch's own
-files, so a pull request can change `test-fixture/`. On pushes to `main`, the `publish-fixture` job
-runs `test/publish-fixture.sh` to update the branch before the jobs that use it. To republish it,
-for example after it was changed by hand, run the workflow on `main`. All pull requests share the
-one branch, and the script publishes only from the latest commit of `main`.
