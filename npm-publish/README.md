@@ -204,3 +204,7 @@ configuration and run the release again, and check which versions are staged bef
   runs there either.
 - No manifest value is interpolated into a `run:` step, and none is printed where the runner could
   read it as a workflow command.
+
+## Development
+
+To update `pkdiff/package-lock.json`, run `npm install --ignore-scripts` in `pkdiff/`.
