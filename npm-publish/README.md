@@ -195,19 +195,23 @@ configuration and run the release again, and check which versions are staged bef
   installed with `npm ci` into a new directory, `$RUNNER_TEMP/npm-publish-pkdiff`, outside the
   repository, so no `.npmrc` in it applies, and outside the action's own directory; with
   `--ignore-scripts`; and with `--registry https://registry.npmjs.org`, without which
-  `npm_config_registry` would redirect the lockfile's downloads (the integrity hashes would still
-  be checked). To update the lockfile, run `npm install --ignore-scripts` in `pkdiff/`, whose
-  `.npmrc` sets `install-strategy=shallow`: `pkdiff` reads `diff2html`'s files from its own
-  `node_modules`. `npm ci` is run with `--install-strategy=shallow`, which keeps the lockfile's
-  layout whatever `npm_config_install_strategy` the caller's job sets. `pkdiff/package.json`
-  overrides `pkdiff`'s `minimist` from 0.2.1 to 0.2.4, which fixes a prototype-pollution advisory
-  (GHSA-xvch-5gv4-984h); the override names `minimist@0.2.1`, so that `handlebars`'s `minimist`
-  1.2.8 isn't downgraded with it. `report.sh` runs that install's `pkdiff` by path, from `/tmp`,
-  with `--registry https://registry.npmjs.org`, which it passes to the `npm pack` that downloads
-  `<name>@latest`. The lockfile doesn't change that download: `--registry` doesn't override a
-  scope's registry (e.g. `npm_config_@scope:registry` set through `$GITHUB_ENV`), and `pkdiff` has
-  no option that does, so for a scoped package the dry run's diff report can still be made against a
-  tarball from another registry. The report is informational only: nothing is published from it.
+  `npm_config_registry` would redirect the lockfile's downloads (the integrity hashes would still be
+  checked). To update the lockfile, run `npm install --ignore-scripts` in `pkdiff/`, whose `.npmrc`
+  sets `install-strategy=shallow`: `pkdiff` reads `diff2html`'s files from its own `node_modules`.
+  `npm ci` is run with `--install-strategy=shallow`, which keeps the lockfile's layout whatever
+  `npm_config_install_strategy` the caller's job sets. `pkdiff/package.json` overrides `pkdiff`'s
+  `minimist` from 0.2.1 to 0.2.4, which fixes a prototype-pollution advisory (GHSA-xvch-5gv4-984h);
+  the override names `minimist@0.2.1`, so that `handlebars`'s `minimist` 1.2.8 isn't downgraded with
+  it. `report.sh` runs that install's `pkdiff` by path, with `--registry
+  https://registry.npmjs.org`, which it passes to the `npm pack` that downloads `<name>@latest`.
+  `pkdiff` runs that `npm pack` under the system temporary directory, so `report.sh` runs it in a
+  new private directory with an empty `package.json`, which is also its `TMPDIR`: npm loads the
+  `.npmrc` next to the nearest `package.json` above its working directory, and one in `/tmp` could
+  otherwise redirect the download. The lockfile doesn't change that download: `--registry` doesn't
+  override a scope's registry (e.g. `npm_config_@scope:registry` set through `$GITHUB_ENV`), and
+  `pkdiff` has no option that does, so for a scoped package the dry run's diff report can still be
+  made against a tarball from another registry. The report is informational only: nothing is
+  published from it.
 - Tarballs go to `$RUNNER_TEMP/npm-publish-packages` rather than `/tmp`, so tarballs left by
   other jobs on a reused runner aren't reported or uploaded.
 - An npm lookup error other than "not found" fails the action, so a registry outage can't make a

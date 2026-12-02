@@ -103,7 +103,6 @@ runs:
     - name: Generate package diff report
       if: ${{ steps.publish.outputs.dry-run == 'true' }}
       shell: bash
-      working-directory: /tmp
       env:
         BASH_ENV: ''
         ENV: ''

@@ -99,7 +99,13 @@ if [[ "$1" == "ci" ]]; then
 #!/usr/bin/env bash
 printf 'pkdiff' >>"$SHIM_LOG"
 printf ' %q' "$@" >>"$SHIM_LOG"
-echo >>"$SHIM_LOG"
+# npm pack runs under TMPDIR: it must be the working directory, with a
+# package.json of its own and no .npmrc.
+if [[ -n "${TMPDIR:-}" && "$PWD" == "$TMPDIR" && -f package.json && ! -e .npmrc ]]; then
+  echo ' [private-dir]' >>"$SHIM_LOG"
+else
+  echo " [shared-dir: PWD=$PWD TMPDIR=${TMPDIR:-}]" >>"$SHIM_LOG"
+fi
 PKDIFF
   chmod +x node_modules/.bin/pkdiff
   exit 0
@@ -528,9 +534,9 @@ check "report.sh fails if pkdiff isn't installed" \
 run_report "$PKDIFF_DIR"
 pkdiff_pinned() {
   ((STATUS == 0)) && [[ "$(wc -l <"$WORK/shim.log")" -eq 1 ]] &&
-    grep -q '^pkdiff .* --registry https://registry\.npmjs\.org .*-- ' "$WORK/shim.log"
+    grep -q '^pkdiff .* --registry https://registry\.npmjs\.org .*-- .* \[private-dir\]$' "$WORK/shim.log"
 }
-check "report.sh runs the installed pkdiff with --registry https://registry.npmjs.org" pkdiff_pinned
+check "report.sh runs the installed pkdiff with --registry https://registry.npmjs.org, in a private TMPDIR" pkdiff_pinned
 
 rm -f "$TARBALL" "$PACK_DIR"/*.tgz
 if ((failures > 0)); then
