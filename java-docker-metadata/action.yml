@@ -1,6 +1,7 @@
 ---
-# On every push to main we create develop
+# On every push to the default branch we create develop
 # On every actual version x.y.z we create x.y.z && latest (not for -SNAPSHOT etc etc)
+# On any other tag (eg x.y.z-RC1) we create that version only
 name: 'docker-metadata'
 description: 'Composite action to get docker metadata'
 inputs:
@@ -10,20 +11,24 @@ inputs:
   docker-repo:
     description: 'the repo to push to eg `consensys/teku`'
     required: true
-      
+  tag-suffix:
+    description: 'appended to every tag, eg `-distroless` for an image variant'
+    required: false
+    default: ''
+
 outputs:
   tags:
     description: 'docker tags'
     value: ${{ steps.docker-metadata.outputs.tags }}
   push:
     description: 'docker push'
-    value: ${{ steps.docker-metadata.outputs.push }}    
+    value: ${{ steps.docker-metadata.outputs.push }}
   build-date:
     description: 'The build date to use'
     value: ${{ steps.docker-metadata.outputs.build-date }}
   vcs-ref:
     description: 'The git ref'
-    value: ${{ steps.docker-metadata.outputs.vcs-ref }}    
+    value: ${{ steps.docker-metadata.outputs.vcs-ref }}
 runs:
   using: "composite"
   steps:
@@ -33,6 +38,9 @@ runs:
       env:
         DOCKER_REPO: ${{ inputs.docker-repo }}
         PUBLISH_VERSION: ${{ inputs.publish-version }}
+        TAG_SUFFIX: ${{ inputs.tag-suffix }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        EVENT_NAME: ${{ github.event_name }}
       run:  |
           if ! [[ "$DOCKER_REPO" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Invalid docker-repo '$DOCKER_REPO'. Only alphanumeric, dash, dot, slash, and underscore allowed."
@@ -42,26 +50,34 @@ runs:
             echo "::error::Invalid publish-version '$PUBLISH_VERSION'. Only alphanumeric, dash, dot, and underscore allowed."
             exit 1
           fi
+          if ! [[ "$TAG_SUFFIX" =~ ^[A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid tag-suffix '$TAG_SUFFIX'. Only alphanumeric, dash, dot, and underscore allowed."
+            exit 1
+          fi
 
           # Calculate Docker Tags
-          TAGS="$DOCKER_REPO:develop"
           if [[ "$PUBLISH_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            TAGS="$DOCKER_REPO:$PUBLISH_VERSION"
-            TAGS="$TAGS,$DOCKER_REPO:latest"
+            TAGS="$DOCKER_REPO:$PUBLISH_VERSION$TAG_SUFFIX"
+            TAGS="$TAGS,$DOCKER_REPO:latest$TAG_SUFFIX"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            # a pre-release such as x.y.z-RC1: its own tag, never latest or develop
+            TAGS="$DOCKER_REPO:$PUBLISH_VERSION$TAG_SUFFIX"
+          else
+            TAGS="$DOCKER_REPO:develop$TAG_SUFFIX"
           fi
           echo "tags=$TAGS" >> $GITHUB_OUTPUT
 
           # Determine Push Flag
-          if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.ref }}" == refs/tags/* ]] && \
-            [ "${{ github.event_name }}" != "pull_request" ] && \
-            [ "${{ github.event_name }}" != "schedule" ]; then
+          if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$GITHUB_REF" == refs/tags/* ]] && \
+            [ "$EVENT_NAME" != "pull_request" ] && \
+            [ "$EVENT_NAME" != "schedule" ]; then
             echo "push=true" >> $GITHUB_OUTPUT
           else
             echo "push=false" >> $GITHUB_OUTPUT
           fi
 
-          # Set Build Args
-          echo "build-date=$(date --utc --rfc-3339=seconds)" >> $GITHUB_OUTPUT
-          echo "vcs-ref=${{ github.sha }}" >> $GITHUB_OUTPUT
+          # Set Build Args (org.opencontainers.image.created is RFC 3339)
+          echo "build-date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_OUTPUT
+          echo "vcs-ref=$GITHUB_SHA" >> $GITHUB_OUTPUT
 
 
