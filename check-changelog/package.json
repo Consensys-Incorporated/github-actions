@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@metamask/auto-changelog": "^7.0.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.0.0",
     "@types/semver": "^7.7.0",
     "esbuild": "0.28.2",
     "semver": "^7.7.2",
