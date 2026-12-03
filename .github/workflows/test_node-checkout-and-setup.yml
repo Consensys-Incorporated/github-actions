@@ -14,18 +14,48 @@ permissions:
 env:
   # A Yarn workspace at the root of a branch, for the tests that let the action
   # download metadata and check out the repository itself. The tests read it as
-  # it is and never compare it with node-checkout-and-setup/test-fixture, so
-  # the fixture can change (by hand, in a pull request or by Renovate) without
-  # republishing the branch. To make these tests use a newer fixture, run
-  # node-checkout-and-setup/test/publish-fixture.sh from main.
+  # it is and never compare it with node-checkout-and-setup/test-fixture, so a
+  # pull request can change the fixture. The publish-fixture job updates the
+  # branch on pushes to main, before the jobs that use it.
   FIXTURE_BRANCH: test-fixtures/node-checkout-and-setup
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Fixture branch
+  # ---------------------------------------------------------------------------
+  # Publishes node-checkout-and-setup/test-fixture as the fixture branch. Runs
+  # only on pushes to main: pull requests use the branch as main left it. The
+  # jobs that use the branch need this job, and run when it is skipped.
+  publish-fixture:
+    name: Publish the fixture branch
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ github.workflow }}-publish-fixture
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # publish-fixture.sh pushes with the job token. No step runs code
+          # from outside this repository.
+          persist-credentials: true
+      - name: Publish the fixture branch
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node-checkout-and-setup/test/publish-fixture.sh
+
   # ---------------------------------------------------------------------------
   # Script tests
   # ---------------------------------------------------------------------------
   scripts:
     name: Scripts
+    needs: publish-fixture
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -649,6 +679,8 @@ jobs:
   # does against the fixture branch and checks that the tree is clean after.
   checkout-over-downloaded-yarn-lock:
     name: Checkout over a downloaded yarn.lock leaves a clean tree
+    needs: publish-fixture
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -688,6 +720,8 @@ jobs:
   # rather than installing from a yarn.lock downloaded from another ref.
   pre-checked-out-without-yarn-lock:
     name: Pre-checked-out workspace without ${{ matrix.file }} fails
+    needs: publish-fixture
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -733,6 +767,8 @@ jobs:
   # nothing is downloaded or checked out. hashFiles('.git') would be '' here.
   empty-git-dir:
     name: Workspace with an empty .git directory is not checked out
+    needs: publish-fixture
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -757,6 +793,8 @@ jobs:
 
   pre-checked-out:
     name: Pre-checked-out workspace is not checked out again
+    needs: publish-fixture
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
