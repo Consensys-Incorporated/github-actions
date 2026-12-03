@@ -16,7 +16,7 @@ env:
   # download metadata and check out the repository itself. The tests read it as
   # it is and never compare it with node-checkout-and-setup/test-fixture, so a
   # pull request can change the fixture. The publish-fixture job updates the
-  # branch on pushes to main, before the jobs that use it.
+  # branch from main, before the jobs that use it.
   FIXTURE_BRANCH: test-fixtures/node-checkout-and-setup
 
 jobs:
@@ -24,11 +24,15 @@ jobs:
   # Fixture branch
   # ---------------------------------------------------------------------------
   # Publishes node-checkout-and-setup/test-fixture as the fixture branch. Runs
-  # only on pushes to main: pull requests use the branch as main left it. The
-  # jobs that use the branch need this job, and run when it is skipped.
+  # only on main (on push, or by hand to republish): pull requests use the
+  # branch as main left it. publish-fixture.sh publishes only from main's
+  # latest commit, so a re-run of an older run doesn't restore an older
+  # fixture. The jobs that use the branch need this job, and run when it is
+  # skipped. A newer run waiting for the concurrency group cancels an older
+  # one that is still waiting; the newer run publishes the newer fixture.
   publish-fixture:
     name: Publish the fixture branch
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -116,9 +120,13 @@ jobs:
           FIXTURE: ${{ runner.temp }}/fixture-branch
         run: |
           # The files the downloads must match: the fixture branch's own.
+          # Downloads use its commit, not its name: the branch can move during
+          # the job, and raw.githubusercontent.com caches a branch's files for
+          # minutes after it moves.
           git fetch --depth 1 origin "$FIXTURE_BRANCH"
+          fixture_commit="$(git rev-parse FETCH_HEAD)"
           mkdir "$FIXTURE"
-          git archive FETCH_HEAD -- .nvmrc package.json yarn.lock | tar -x -C "$FIXTURE"
+          git archive "$fixture_commit" -- .nvmrc package.json yarn.lock | tar -x -C "$FIXTURE"
 
           for visibility in public private; do
             echo "::group::$visibility"
@@ -126,7 +134,7 @@ jobs:
             cd "$dir"
             export GITHUB_OUTPUT="$dir.out"
             IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION='' \
-              COMMIT_HASH="$FIXTURE_BRANCH" REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
+              COMMIT_HASH="$fixture_commit" REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
               "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh"
             cat "$GITHUB_OUTPUT"
             grep -qx "nvmrc-path=$dir.meta/.nvmrc" "$GITHUB_OUTPUT"

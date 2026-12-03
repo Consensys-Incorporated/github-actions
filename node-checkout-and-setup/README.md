@@ -148,5 +148,6 @@ scripts job.
 Some tests need a Yarn workspace at the root of a ref of this repository. They use the
 `test-fixtures/node-checkout-and-setup` branch as it is, and compare downloads with the branch's own
 files, so a pull request can change `test-fixture/`. On pushes to `main`, the `publish-fixture` job
-runs `test/publish-fixture.sh` to update the branch before the jobs that use it. There is one
-branch for every pull request, so don't run the script from a pull request's branch.
+runs `test/publish-fixture.sh` to update the branch before the jobs that use it. To republish it,
+for example after it was changed by hand, run the workflow on `main`. All pull requests share the
+one branch, and the script publishes only from the latest commit of `main`.
