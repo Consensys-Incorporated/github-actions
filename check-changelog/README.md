@@ -69,60 +69,6 @@ The `devDependencies` block is taken to end at the first line of the diff (uncha
 added) starting with `}` that follows a `"devDependencies":` line, and to start at the last
 `"devDependencies":` line before that.
 
-## Differences from upstream
-
-- The check script runs from `${{ github.action_path }}` as a committed bundle,
-  `dist/check-changelog.js`, with nothing installed at run time, instead of checking out
-  `github-tools` and running `yarn` and `ts-node`. The `github-tools-repository` and
-  `github-tools-ref` inputs are removed.
-- The `head-ref` and `repo` inputs are removed. Callers passed `head-ref: ${{ github.head_ref }}`
-  with `repo: ${{ github.repository }}`, and for a pull request from a fork `github.head_ref` is
-  the fork's branch name, so the action checked out a branch of that name from the base
-  repository: an unrelated branch, or none. The action now always checks out
-  `refs/pull/<number>/head` from `github.repository`, and fails on events other than
-  `pull_request`. `base-branch`, `labels` and `pr-number` default to the event's values instead of
-  being required (`base-branch` defaulted to `main`).
-- The target repository is checked out with `persist-credentials: false`. If the script's
-  `git fetch origin <base-branch>` fails (as it does for a private repository without
-  credentials), it uses `origin/<base-branch>` from the full-history checkout, with a warning.
-- `execa` is replaced by `node:child_process`.
-- Changed files are listed with `core.quotePath` off and NUL-separated (`git diff -z`), so a path
-  with non-ASCII or control characters still maps to its package. Upstream got such paths
-  C-quoted, so they mapped to no package and a change to one was ignored.
-- Changed files are listed with `--no-renames`, so a file moved out of a package counts as a
-  change to that package. Upstream listed a moved file only at its new path.
-- Packages are identified by directory (`packages/foo`) rather than by directory name (`foo`), so
-  two workspace roots with a package directory of the same name are checked separately, and a
-  private package does not exempt a public one of the same name. Log messages name the directory.
-- The end of the `devDependencies` block is found on removed and added lines too. Upstream only
-  matched unchanged lines, so a diff that changed the block's closing brace (for example, by
-  adding a field after it) counted every later change as a `devDependencies` change.
-- A package whose `package.json` the pull request deletes is skipped. Upstream treated it as
-  public and failed with `CHANGELOG.md not found`. A directory with no `package.json` at the
-  merge base either (for example, `packages/group` under a `packages/*/*` pattern) fails with an
-  error naming it and saying that only `<root>/*` patterns are supported, where upstream failed
-  with `CHANGELOG.md not found`.
-- Only the package's own `package.json` gets the `package.json` analysis. Upstream applied it to
-  any file whose name ends in `package.json`, such as `schema-package.json` or a test fixture's
-  `package.json`, so a version-only change to one of those was skipped.
-- A `version` that is not valid semver no longer makes the check skip the `package.json`.
-  Upstream's downgrade comparison threw, and the error was caught as "no changes". The change is
-  now classified like any other: it is not a downgrade, and if other fields changed too, the
-  check fails with an error saying the version is not valid semver, so its changelog section
-  can't be checked, and that the `no-changelog` label skips the check.
-- The script stops workflow commands (`::stop-commands::` with a random token) for as long as it
-  runs, because its output includes text from the pull request (changelog lines, versions, file
-  paths), where a `\r` starts a new line for the runner. Commands are resumed only around the
-  script's own fetch-failure warning, whose message is escaped onto one line. Error messages go
-  to stdout rather than stderr, so the runner sees them in order with the stop and resume
-  markers.
-- The script refuses to read a root `package.json`, package `package.json` or `CHANGELOG.md` that
-  is a symbolic link or is under one, even one pointing inside the repository, because a link
-  from the pull request could point at any file on the runner and the file's contents could
-  appear in an error message. A refused root `package.json` or `CHANGELOG.md` fails the check; a
-  refused package `package.json` is logged and the package is treated as public, as for one that
-  can't be parsed.
-
 ## Implementation
 
 The check script is `scripts/check-changelog.ts`. The action runs `dist/check-changelog.js`, an
@@ -144,10 +90,10 @@ reads, but never runs, code from the pull request. Use it in `pull_request`
 workflows with a read-only token, never from `pull_request_target`. The content of a pull request
 from a fork reaches the script, so it is untrusted: this is why the script stops workflow
 commands, refuses symbolic links, lists changed files NUL-separated (`git diff -z`), and the
-checkout does not persist credentials. The runner does not process workflow commands
-in the check script's output (see above), so text from the pull request can't add annotations or
-change the step's environment. The script does not read files through symbolic links (see
-above), so a pull request can't make it show the contents of other files on the runner.
+checkout does not persist credentials. The runner does not process workflow commands in the check
+script's output, so text from the pull request can't add annotations or change the step's
+environment. The script does not read files through symbolic links, so a pull request can't make
+it show the contents of other files on the runner.
 
 ## Development
 
@@ -165,15 +111,3 @@ the bundle and fails if `dist/` differs from what is committed. The build emptie
 so a committed file that the build doesn't write also fails the check. The fixture tests run the bundle,
 which is what the action ships; `SCRIPT="$PWD/scripts/check-changelog.ts" test/fixtures.sh` runs
 them against the source instead. The unit tests run against the source.
-
-The fixture tests also fail if any output line, split on `\r` as well as `\n`, would be taken as
-a workflow command other than the script's own.
-
-`.github/workflows/test_check-changelog.yml` runs these, checks that `dist/` is up to date, and,
-on this repository's own pull requests, runs the action to check that the `no-changelog` label
-skips the checkout and that the pull request head (from a fork too) and the base branch are
-fetched. On `push` and
-`workflow_dispatch` it checks that the action fails without checking anything out. It also checks
-out a merged `Consensys-Incorporated/ocap-kernel` pull request at `refs/pull/1290/head`, as the
-action would in that repository, and runs the bundled script against it. Run against upstream's script, the fixture tests pass or fail the same way except
-in the cases covering the differences listed above.
