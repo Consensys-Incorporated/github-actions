@@ -18,10 +18,13 @@ failures=0
 
 mkdir -p "$SHIMS"
 
-# npm: `npm view [options] -- <spec> version` prints a version iff <spec> is a
-# line of $WORK/published (found next to the shim: npm view runs with an empty
-# environment), fails with E500 if the file has a "!error" line, and
-# with E404 otherwise. Fails if <spec> doesn't follow `--`, or if the options
+# npm: `npm view [options] -- <name>@<version> version` and
+# `npm view [options] -- <name> versions` print a version, or an array of one,
+# iff <spec> is a line of $WORK/published (found next to the shim: npm view
+# runs with an empty environment), fail with E500 if the file has a "!error"
+# line, and with E404 otherwise. A bare name looked up with `version` fails:
+# that is only the version `latest` points to, not whether any version exists.
+# Fails, too, if <spec> doesn't follow `--`, or if the options
 # don't include `--registry https://registry.npmjs.org` and, for a scoped
 # <spec>, `--@<scope>:registry=https://registry.npmjs.org`: npm_config_*
 # variables from the caller's job could otherwise redirect the lookup. Fails,
@@ -71,8 +74,12 @@ if [[ "$1" == "view" ]]; then
     echo "npm shim: no --${2%%/*}:registry=https://registry.npmjs.org" >&2
     exit 1
   fi
+  if [[ "$2" == ?*@* && "$3" != "version" || "$2" != ?*@* && "$3" != "versions" ]]; then
+    echo "npm shim: npm view $2 $3" >&2
+    exit 1
+  fi
   if grep -qxF -- "$2" "$published"; then
-    echo '"1.0.0"'
+    if [[ "$3" == "versions" ]]; then echo '["1.0.0"]'; else echo '"1.0.0"'; fi
     exit 0
   fi
   if grep -qxF -- '!error' "$published"; then

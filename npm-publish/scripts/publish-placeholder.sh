@@ -13,7 +13,8 @@
 #
 # For each directory, reads `name`, `description`, `license` and `repository`
 # from its package.json, and fails before publishing anything if the package
-# is private, has an invalid name, or has a version on npm other than 0.0.0.
+# is private, has an invalid name, sets `publishConfig.access` to
+# "restricted", or has a version on npm other than 0.0.0.
 # After confirmation, publishes <name>@0.0.0 with `--access public`,
 # containing only package.json and README.md, and deprecates that version. A
 # package whose only version on npm is 0.0.0 is only deprecated, so running
@@ -26,7 +27,7 @@
 set -euo pipefail
 
 if (($# == 0)) || [[ "$1" == "-h" || "$1" == "--help" ]]; then
-  sed -n '4,24s/^# \{0,1\}//p' "$0"
+  sed -n '4,25s/^# \{0,1\}//p' "$0"
   exit $(($# == 0))
 fi
 
@@ -70,6 +71,12 @@ for dir in "$@"; do
   fi
   if [[ "$(jq '.private == true' "$manifest")" == "true" ]]; then
     echo "error: $name ($manifest) is private." >&2
+    exit 1
+  fi
+  # The placeholder is published with --access public, and a package's access
+  # applies to all its versions.
+  if [[ "$(jq '.publishConfig.access? == "restricted"' "$manifest")" == "true" ]]; then
+    echo "error: $name ($manifest) is restricted. The placeholder would make it public." >&2
     exit 1
   fi
   for other in "${names[@]+"${names[@]}"}"; do

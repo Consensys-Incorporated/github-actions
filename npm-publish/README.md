@@ -133,7 +133,8 @@ includes a package:
 
    The script takes one or more package directories. It reads each package's `name`,
    `description`, `license` and `repository`, and fails before publishing anything if a package
-   is private or has a version on npm other than `0.0.0`. After confirmation, it publishes
+   is private, sets `publishConfig.access` to `"restricted"`, or has a version on npm other than
+   `0.0.0`. After confirmation, it publishes
    `<name>@0.0.0` with `--access public`, containing only `package.json` and a `README.md` that
    says it's a placeholder, and deprecates that version. A package whose only version on npm is
    `0.0.0` is only deprecated, so if a run stops partway (for example, when a one-time password

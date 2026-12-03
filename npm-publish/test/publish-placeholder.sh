@@ -85,12 +85,13 @@ chmod +x "$SHIMS/npm"
 
 # Package directories.
 REPO="$WORK/repo"
-mkdir -p "$REPO/a" "$REPO/b" "$REPO/private" "$REPO/tilde"
+mkdir -p "$REPO/a" "$REPO/b" "$REPO/private" "$REPO/restricted" "$REPO/tilde"
 jq -n '{name: "@test/a", version: "1.0.0", description: "Does a.", license: "MIT",
   repository: {type: "git", url: "https://github.com/o/r.git"},
   scripts: {prepublishOnly: "touch ran"}, dependencies: {x: "1"}}' >"$REPO/a/package.json"
 echo '{"name": "b", "version": "2.0.0"}' >"$REPO/b/package.json"
 echo '{"name": "@test/private", "private": true}' >"$REPO/private/package.json"
+echo '{"name": "@test/restricted", "publishConfig": {"access": "restricted"}}' >"$REPO/restricted/package.json"
 echo '{"name": "@test/til~de"}' >"$REPO/tilde/package.json"
 # An .npmrc in the repository must not apply.
 echo "registry=https://example.invalid/" >"$REPO/a/.npmrc"
@@ -174,6 +175,8 @@ check "a package with a version other than 0.0.0 on npm: refused, nothing done" 
 : >"$WORK/registry"
 run y -- a private
 check "private package: refused, nothing done" nothing_done "@test/private"
+run y -- a restricted
+check "restricted package: refused, nothing done" nothing_done "@test/restricted"
 run y -- tilde
 check "name with ~: refused, nothing done" nothing_done "invalid package name"
 run y -- a a

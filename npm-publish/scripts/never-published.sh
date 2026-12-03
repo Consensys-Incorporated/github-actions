@@ -16,7 +16,7 @@ fi
 
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-published="$("$script_path/npm-view.sh" "$1")"
+published="$("$script_path/npm-view.sh" "$1" versions)"
 if [[ -z "$published" ]]; then
   echo "$1"
 fi
