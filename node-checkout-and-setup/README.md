@@ -145,11 +145,8 @@ Annotations can't be read from inside a job, so the warning about `ref` and `per
 in a checked-out workspace is tested by running `scripts/warn-ignored-checkout-inputs.sh` in the
 scripts job.
 
-Some tests need the fixture at the root of a ref of this repository. After changing
-`test-fixture/`, commit, then run `test/publish-fixture.sh` to update the
-`test-fixtures/node-checkout-and-setup` branch.
-
-There is one fixture branch for the whole repository. When a pull request changes the fixture and
-republishes it, the fixture-branch-up-to-date job fails on every other open pull request until the
-change merges and they are rebased onto it. Merge fixture changes before other pull requests that
-touch this action.
+Some tests need a Yarn workspace at the root of a ref of this repository. They use the
+`test-fixtures/node-checkout-and-setup` branch as it is, and compare downloads with the branch's own
+files, so changing `test-fixture/` doesn't require republishing it. To make these tests use a newer
+fixture, run `test/publish-fixture.sh` from `main`. There is one branch for every pull request, so
+don't run it from a pull request's branch.

@@ -3,8 +3,10 @@
 #
 # Publishes node-checkout-and-setup/test-fixture, as committed at HEAD, as the
 # root of the test-fixtures/node-checkout-and-setup branch. Some tests need a
-# ref of this repository whose root is a Yarn workspace. Run it after changing
-# the fixture; the fixture-branch-up-to-date test job fails until then.
+# ref of this repository whose root is a Yarn workspace. They use the branch as
+# it is, so it doesn't have to match the fixture: run this from main only when
+# those tests should use a newer fixture. Every pull request uses the branch
+# from then on, so don't run it from a pull request's branch.
 
 set -euo pipefail
 
