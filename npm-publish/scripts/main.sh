@@ -4,7 +4,12 @@
 # Publishes (or packs) every public workspace whose current version is not on
 # npm yet. Run after sanitize.sh.
 #
-# Environment: PUBLISH_NPM_TAG, DRY_RUN, YARN_NPM_AUTH_TOKEN,
+# Before publishing or packing anything, fails if any of those packages has
+# never been published: OIDC can publish only a package that is already on
+# npm, with its trusted publisher configured. With DRY_RUN=false, also fails
+# if OIDC isn't available.
+#
+# Environment: PUBLISH_NPM_TAG, DRY_RUN, ACTIONS_ID_TOKEN_REQUEST_URL,
 # REPOSITORY_VISIBILITY, PACK_DIR, YARN_IGNORE_PATH, and YARN_RC_FILENAME (the
 # configuration file written by sanitize.sh).
 #
@@ -12,9 +17,6 @@
 # than published.
 
 set -euo pipefail
-
-# No xtrace with RUNNER_DEBUG: the environment holds the npm token, which
-# GitHub masks in the log only if it came from a secret.
 
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
@@ -54,6 +56,38 @@ if [[ -z "${PUBLISH_NPM_TAG:-}" ]]; then
   echo "::error::'npm-tag' not set."
   exit 1
 fi
+
+# action.yml checks this too, before anything runs.
+if [[ "${DRY_RUN:-}" != "true" && "${DRY_RUN:-}" != "false" ]]; then
+  echo "::error::'dry-run' must be 'true' or 'false'."
+  exit 1
+fi
+
+# Usage: check_pending <names>, one per line, as needs-publish.sh printed them.
+#
+# Fails, listing every such package, if any of them has never been published,
+# so that a release with a new package publishes nothing rather than part of
+# the release. Then, with DRY_RUN=false, fails if OIDC isn't available.
+check_pending() {
+  local new
+  new="$(
+    tr '\n' '\0' <<<"$1" |
+      xargs -0 -P 10 -n 1 "$script_path/never-published.sh" | LC_ALL=C sort
+  )"
+  if [[ -n "$new" ]]; then
+    local name
+    while IFS= read -r name; do
+      echo "::error::$name has never been published to npm (or is restricted, which reads the same), so it can't be published with OIDC."
+    done <<<"$new"
+    echo "::error::Nothing was published or packed. Publish a placeholder version of each package above and configure its trusted publisher on npm, then run the release again. See https://github.com/Consensys-Incorporated/github-actions/blob/main/npm-publish/README.md#new-packages."
+    exit 1
+  fi
+
+  if [[ "$DRY_RUN" == "false" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+    echo "::error::OIDC is not available. Grant the job 'id-token: write'."
+    exit 1
+  fi
+}
 
 publish_monorepo() {
   echo "Workspaces detected. Treating as a monorepo."
@@ -98,6 +132,8 @@ publish_monorepo() {
     return 0
   fi
 
+  check_pending "$pending"
+
   local -a names
   mapfile -t names <<<"$pending"
   echo "Publishing ${#names[@]} package(s): ${pending//$'\n'/, }."
@@ -106,7 +142,7 @@ publish_monorepo() {
   # first failure stops the rest. Not through `yarn workspaces foreach exec`:
   # that puts the bins of the workspace and its dependencies first on PATH, so
   # a package declaring a `bash`, `jq`, `npm` or `yarn` bin would run in place
-  # of the real one, with the token and OIDC in its environment.
+  # of the real one, with OIDC in its environment.
   local location name _version
   while IFS=$'\t' read -r -u 3 location name _version; do
     if [[ -n "$name" ]] && grep -qxF -- "$name" <<<"$pending"; then
@@ -133,6 +169,8 @@ publish_polyrepo() {
     echo "No packages need publishing."
     return 0
   fi
+
+  check_pending "$pending"
 
   "$script_path/publish.sh"
 }

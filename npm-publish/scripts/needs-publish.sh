@@ -10,9 +10,6 @@
 
 set -euo pipefail
 
-# No xtrace with RUNNER_DEBUG: the environment holds the npm token, which
-# GitHub masks in the log only if it came from a secret.
-
 # Tolerate empty invocations (e.g. xargs with no input).
 if (($# == 0)); then
   exit 0

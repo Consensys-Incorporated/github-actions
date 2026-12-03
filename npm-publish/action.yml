@@ -3,23 +3,17 @@
 name: 'npm-publish'
 description: >-
   Publish every public workspace package whose current version is not on npm
-  yet: with OIDC (staged, with provenance) for packages already on npm, and
-  with a token for a package's first publish. Without a usable credential,
-  pack the packages instead (a dry run). The repository cannot run code while
-  publishing.
+  yet, with OIDC (npm trusted publishing): staged, with provenance for public
+  repositories. Every such package must already be on npm; if one is not, the
+  action fails before publishing or packing anything. With `dry-run: true`,
+  pack the packages instead. The repository cannot run code while publishing.
 
 inputs:
-  npm-token:
-    description: 'npm token, used only for the first publish of a package. Later publishes use OIDC.'
-    required: false
-    default: ''
   dry-run:
     description: >-
-      `true` to pack instead of publishing. `false` to fail when a credential
-      is missing instead of packing. Unset: pack when a credential is missing.
-      Any other value fails.
-    required: false
-    default: ''
+      `true` to pack instead of publishing, `false` to publish. Required: any
+      other value, or none, fails.
+    required: true
   npm-tag:
     description: 'The npm dist-tag to publish to.'
     required: false
@@ -27,13 +21,13 @@ inputs:
 
 outputs:
   dry-run:
-    description: '`true` if any package was packed instead of published.'
+    description: '`true` if any package was packed (a dry run that found packages to publish).'
     value: ${{ steps.publish.outputs.dry-run }}
 
 runs:
   using: composite
   steps:
-    # Before anything else runs: any value other than `true` would publish.
+    # Before anything else runs. The runner does not enforce `required`.
     - name: Validate inputs
       shell: bash
       env:
@@ -41,8 +35,8 @@ runs:
         ENV: ''
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
-        if [[ "$DRY_RUN" != "true" && "$DRY_RUN" != "false" && -n "$DRY_RUN" ]]; then
-          echo "::error::'dry-run' must be 'true', 'false' or empty."
+        if [[ "$DRY_RUN" != "true" && "$DRY_RUN" != "false" ]]; then
+          echo "::error::'dry-run' must be 'true' or 'false'."
           exit 1
         fi
 
@@ -84,7 +78,6 @@ runs:
         ENV: ''
         YARN_IGNORE_PATH: '1'
         YARN_RC_FILENAME: ${{ steps.sanitize.outputs.yarn-rc-filename }}
-        YARN_NPM_AUTH_TOKEN: ${{ inputs.npm-token }}
         PUBLISH_NPM_TAG: ${{ inputs.npm-tag }}
         DRY_RUN: ${{ inputs.dry-run }}
         REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
@@ -110,7 +103,6 @@ runs:
     - name: Generate package diff report
       if: ${{ steps.publish.outputs.dry-run == 'true' }}
       shell: bash
-      working-directory: /tmp
       env:
         BASH_ENV: ''
         ENV: ''

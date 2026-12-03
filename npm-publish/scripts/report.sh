@@ -5,7 +5,7 @@
 # latest version on npm with the pkdiff that install-pkdiff.sh installed in
 # $PKDIFF_DIR. A package not yet on npm has nothing to diff against; that
 # failure is ignored, so pkdiff's other failures are too, but a missing pkdiff
-# fails. Run from outside the repository, so that no .npmrc in it applies.
+# fails.
 
 set -euo pipefail
 
@@ -22,6 +22,18 @@ if [[ ! -x "$pkdiff" ]]; then
   echo "::error::$pkdiff is not executable; was it installed?"
   exit 1
 fi
+
+# pkdiff downloads <name>@latest with `npm pack`, in a directory under the
+# system temporary directory. npm loads the .npmrc next to the nearest
+# package.json above its working directory as project configuration, so in
+# /tmp, or in the repository, a package.json and an .npmrc could redirect the
+# download. pkdiff runs in a new private directory with an empty package.json,
+# which is also its temporary directory (TMPDIR), so npm looks no further.
+report_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-report.XXXXXX")"
+trap 'rm -rf -- "$report_dir"' EXIT
+echo '{}' >"$report_dir/package.json"
+cd "$report_dir"
+export TMPDIR="$report_dir"
 
 for file in "$PACK_DIR"/*.tgz; do
   [[ -f "$file" ]] || continue
