@@ -22,7 +22,8 @@ mkdir -p "$SHIMS"
 # `npm view [options] -- <name> versions` print a version, or an array of one,
 # iff <spec> is a line of $WORK/published (found next to the shim: npm view
 # runs with an empty environment), fail with E500 if the file has a "!error"
-# line, and with E404 otherwise. A bare name looked up with `version` fails:
+# line, print nothing and exit 0 (as older npm versions do for no match) if it
+# has a "!empty" line, and fail with E404 otherwise. A bare name looked up with `version` fails:
 # that is only the version `latest` points to, not whether any version exists.
 # Fails, too, if <spec> doesn't follow `--`, or if the options
 # don't include `--registry https://registry.npmjs.org` and, for a scoped
@@ -80,6 +81,9 @@ if [[ "$1" == "view" ]]; then
   fi
   if grep -qxF -- "$2" "$published"; then
     if [[ "$3" == "versions" ]]; then echo '["1.0.0"]'; else echo '"1.0.0"'; fi
+    exit 0
+  fi
+  if grep -qxF -- '!empty' "$published"; then
     exit 0
   fi
   if grep -qxF -- '!error' "$published"; then
@@ -363,6 +367,17 @@ echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.js
 echo '!error' >"$WORK/published"
 run_main
 check "polyrepo with an npm lookup error: fails" failed_with "failed with exit code 1"
+check "an npm lookup error: npm's error output is printed" failed_with "npm error code E500"
+
+# Older npm versions answer a spec with no match with exit 0 and no output.
+printf '%s\n' "@test/npm-publish-modes" '!empty' >"$WORK/published"
+run_main
+check "npm view with no output for the version: packed" \
+  bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
+echo '!empty' >"$WORK/published"
+run_main
+check "npm view with no output for the package: never published" \
+  failed_with "@test/npm-publish-modes has never been published"
 echo "@test/npm-publish-modes" >"$WORK/published"
 
 # Names and versions from the repository are validated before they are

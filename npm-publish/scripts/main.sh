@@ -77,7 +77,7 @@ check_pending() {
   if [[ -n "$new" ]]; then
     local name
     while IFS= read -r name; do
-      echo "::error::$name has never been published to npm, so it can't be published with OIDC."
+      echo "::error::$name has never been published to npm (or is restricted, which reads the same), so it can't be published with OIDC."
     done <<<"$new"
     echo "::error::Nothing was published or packed. Publish a placeholder version of each package above and configure its trusted publisher on npm, then run the release again. See https://github.com/Consensys-Incorporated/github-actions/blob/main/npm-publish/README.md#new-packages."
     exit 1

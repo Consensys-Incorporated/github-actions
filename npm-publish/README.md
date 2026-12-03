@@ -133,22 +133,30 @@ includes a package:
 
    The script takes one or more package directories. It reads each package's `name`,
    `description`, `license` and `repository`, and fails before publishing anything if a package
-   is private, sets `publishConfig.access` to `"restricted"`, or has a version on npm other than
-   `0.0.0`. After confirmation, it publishes
-   `<name>@0.0.0` with `--access public`, containing only `package.json` and a `README.md` that
-   says it's a placeholder, and deprecates that version. A package whose only version on npm is
-   `0.0.0` is only deprecated, so if a run stops partway (for example, when a one-time password
-   times out), running it again with the same arguments finishes the job. A package that fails
-   doesn't stop the others; the script lists the failures at the end. It builds and publishes the
-   placeholder in a new temporary directory, with a `package.json` of its own, so nothing from the
-   repository runs, and no `.npmrc` applies other than the user's and the global one.
+   is private, sets `publishConfig.access` to `"restricted"`, has a version on npm other than
+   `0.0.0`, or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so
+   that a restricted package the user can read isn't taken for a new one. After confirmation, it
+   publishes `<name>@0.0.0` with `--access public`, containing only `package.json` and a
+   `README.md` that says it's a placeholder, and deprecates that version. A package whose only
+   version on npm is a placeholder `0.0.0` is only deprecated, so if a run stops partway (for
+   example, when a one-time password times out), running it again with the same arguments
+   finishes the job. A package that fails doesn't stop the others; the script lists the failures
+   at the end. It builds and publishes the placeholder in a new temporary directory, with a
+   `package.json` of its own, so nothing from the repository runs, and no `.npmrc` applies other
+   than the user's and the global one. Unlike the action's lookups, the script's run with the
+   user's environment, so a proxy or a version manager's `npm` works as it does for `npm login`.
+
+   A package that was unpublished from npm reads as never published. npm refuses to publish a
+   version that was ever published, so the placeholder fails if that package once had `0.0.0`.
 2. Within 2 days of the release, configure the package's trusted publisher (see
    [Trusted publishers](#trusted-publishers)).
-3. Release as usual. The action publishes the release version with OIDC, and it becomes `latest`.
+3. Release as usual. The action publishes the release version with OIDC, with the `npm-tag`
+   dist-tag. Until a version is published as `latest`, `latest` is the placeholder.
 
 The action never publishes `0.0.0`, so the placeholder can't collide with a release. If a release
 includes a package that isn't on npm yet, the action fails before publishing or packing anything,
-and names the package.
+and names the package. The action supports only public packages: it looks packages up without
+logging in, so a restricted package reads as not on npm, and fails the same way.
 
 ## Trusted publishers
 
@@ -306,12 +314,14 @@ versions fail without being read as workflow commands, that Yarn's output is wra
 `::stop-commands::`, and that a monorepo's workspaces are handled in Yarn's order and stop at the
 first failure.
 `test/publish-placeholder.sh` tests `scripts/publish-placeholder.sh` with an `npm` shim that keeps a
-fake registry and fails unless npm runs in a directory with its own `package.json`: that new
-packages are published, with only the placeholder's fields and files, to the pinned registry, and
-deprecated; that a package whose only version is `0.0.0` is only deprecated; that a package with
-another version, a private package, an invalid name, a duplicate, a refusal or no stdin fails before
-anything is done; and that a failed publish or deprecation doesn't stop the other packages, is
-listed, and is finished by running the script again.
+fake registry, shows restricted packages only to a logged-in user, and fails unless npm runs in a
+directory with its own `package.json` and every command is pinned to `https://registry.npmjs.org`:
+that new packages are published, with only the placeholder's fields and files, and deprecated; that
+a package whose only version is a placeholder `0.0.0` is only deprecated; that a package with
+another version (restricted ones included), a `0.0.0` that isn't a placeholder, a private or
+`restricted` package, an invalid name, a duplicate, a lookup error, no login, a refusal or no stdin
+fails before anything is done; and that a failed publish or deprecation doesn't stop the other
+packages, is listed, and is finished by running the script again.
 `test/environment-variables.sh` tests that `scripts/environment.sh` unsets every `YARN_*` variable,
 in any case, `YARN_NPM_AUTH_TOKEN` included, except the action's own, and that real Corepack then
 ignores a `.corepack.env` that allows a URL as the `packageManager`.

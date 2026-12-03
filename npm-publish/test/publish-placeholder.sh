@@ -16,15 +16,23 @@ SHIMS="$WORK/shims"
 failures=0
 
 mkdir -p "$SHIMS"
+: >"$WORK/restricted"
 
-# npm: the registry is $WORK/registry, one <name>@<version> per line, found
-# next to the shim (npm view runs with an empty environment). Every command
-# fails unless it runs in a directory with its own package.json and no
-# .npmrc: npm would otherwise load an .npmrc from a parent directory.
-#   view [options] -- <spec> version|versions: as npm, E404 if no match.
-#   whoami: prints "tester".
-#   publish: adds the package in the current directory to the registry and
-#     logs it, with its manifest and files. Fails for $SHIM_FAIL_PUBLISH.
+# npm: the registry is $WORK/registry, one <name>@<version>, optionally
+# followed by a tab and the version's description, per line, found next to the
+# shim. A "!error" line makes `view` fail with E500. Packages named in
+# $WORK/restricted are visible only to a logged-in user: logged in means
+# SHIM_LOGGED_IN is set, which an `env -i` would drop. Every command fails
+# unless it runs in a directory with its own package.json and no .npmrc (npm
+# would otherwise load an .npmrc from a parent directory), and unless its
+# options include `--registry https://registry.npmjs.org` and, for a scoped
+# package, `--@<scope>:registry=https://registry.npmjs.org`.
+#   view [options] -- <spec> version|versions|description: as npm, E404 if
+#     no match.
+#   whoami [options]: prints "tester", or fails if not logged in.
+#   publish [options]: adds the package in the current directory to the
+#     registry and logs it, with its manifest and files. Fails for
+#     $SHIM_FAIL_PUBLISH.
 #   deprecate [options] -- <spec> <message>: logs it. Fails for
 #     $SHIM_FAIL_DEPRECATE.
 cat >"$SHIMS/npm" <<'EOF'
@@ -36,44 +44,75 @@ if [[ ! -f package.json || -e .npmrc ]]; then
 fi
 command="$1"
 shift
+options=()
+while (($# > 0)) && [[ "$1" != "--" ]]; do
+  options+=("$1")
+  shift
+done
+case "$command" in
+  view | deprecate) spec="$2" ;;
+  publish) spec="$(jq -r .name package.json)" ;;
+  *) spec="" ;;
+esac
+if [[ "$spec" == ?*@* ]]; then name="${spec%@*}"; else name="$spec"; fi
+if [[ " ${options[*]} " != *" --registry https://registry.npmjs.org "* ]]; then
+  echo "npm shim: $command without --registry https://registry.npmjs.org" >&2
+  exit 1
+fi
+if [[ "$name" == @*/* && " ${options[*]} " != *" --${name%%/*}:registry=https://registry.npmjs.org "* ]]; then
+  echo "npm shim: $command without --${name%%/*}:registry=https://registry.npmjs.org" >&2
+  exit 1
+fi
+if [[ "$command" != "view" && -z "${SHIM_LOGGED_IN:-}" ]]; then
+  echo '{"error": {"code": "ENEEDAUTH"}}'
+  exit 1
+fi
 case "$command" in
   view)
-    while (($# > 0)) && [[ "$1" != "--" ]]; do shift; done
-    spec="$2" field="$3"
-    if [[ "$spec" == ?*@* ]]; then name="${spec%@*}"; else name="$spec"; fi
-    versions="$(grep "^$name@" "$state/registry" | sed 's/.*@//' || true)"
-    if [[ "$spec" != "$name" ]]; then
-      versions="$(grep -xF -- "${spec#"$name"@}" <<<"$versions" || true)"
+    field="$3"
+    if grep -qxF '!error' "$state/registry"; then
+      echo '{"error": {"code": "E500"}}'
+      echo "npm error code E500" >&2
+      exit 1
     fi
-    if [[ -z "$versions" ]]; then
+    lines="$(grep -F -- "$name@" "$state/registry" | grep "^$name@" || true)"
+    if [[ -z "${SHIM_LOGGED_IN:-}" ]] && grep -qxF -- "$name" "$state/restricted"; then
+      lines=""
+    fi
+    if [[ "$spec" != "$name" ]]; then
+      lines="$(grep -F -- "$spec" <<<"$lines" | awk -F '\t' -v spec="$spec" '$1 == spec' || true)"
+    fi
+    if [[ -z "$lines" ]]; then
       echo '{"error": {"code": "E404"}}'
       exit 1
     fi
-    if [[ "$field" == "versions" ]]; then
-      jq -R . <<<"$versions" | jq -s .
-    else
-      jq -R . <<<"$(tail -n 1 <<<"$versions")"
-    fi
+    case "$field" in
+      versions) cut -f 1 <<<"$lines" | sed 's/.*@//' | jq -R . | jq -s . ;;
+      version) tail -n 1 <<<"$lines" | cut -f 1 | sed 's/.*@//' | jq -R . ;;
+      description) tail -n 1 <<<"$lines" | awk -F '\t' 'NF > 1 { print $2 }' | jq -R . ;;
+      *)
+        echo "npm shim: unexpected field $field" >&2
+        exit 1
+        ;;
+    esac
     ;;
   whoami)
     echo tester
     ;;
   publish)
-    name="$(jq -r .name package.json)"
     if [[ "$name" == "${SHIM_FAIL_PUBLISH:-}" ]]; then
       echo "npm shim: publish of $name fails" >&2
       exit 1
     fi
-    echo "$name@$(jq -r .version package.json)" >>"$state/registry"
-    echo "publish $* $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
+    printf '%s@%s\t%s\n' "$name" "$(jq -r .version package.json)" "$(jq -r '.description // ""' package.json)" >>"$state/registry"
+    echo "publish ${options[*]} $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
     ;;
   deprecate)
-    while (($# > 0)) && [[ "$1" != "--" ]]; do shift; done
-    if [[ "${2%@*}" == "${SHIM_FAIL_DEPRECATE:-}" ]]; then
-      echo "npm shim: deprecate of ${2%@*} fails" >&2
+    if [[ "$name" == "${SHIM_FAIL_DEPRECATE:-}" ]]; then
+      echo "npm shim: deprecate of $name fails" >&2
       exit 1
     fi
-    echo "deprecate $2" >>"$state/log"
+    echo "deprecate $spec" >>"$state/log"
     ;;
   *)
     echo "npm shim: unexpected command $command" >&2
@@ -97,7 +136,8 @@ echo '{"name": "@test/til~de"}' >"$REPO/tilde/package.json"
 echo "registry=https://example.invalid/" >"$REPO/a/.npmrc"
 
 # run [answer] [VAR=value...] -- <dirs>: runs the script with <answer> on
-# stdin ("none" for no stdin), from the repository.
+# stdin ("none" for no stdin), from the repository, logged in unless
+# SHIM_LOGGED_IN= is given.
 run() {
   local answer="$1"
   shift
@@ -110,9 +150,9 @@ run() {
   : >"$WORK/log"
   set +e
   if [[ "$answer" == "none" ]]; then
-    LOG="$(cd "$REPO" && env "${vars[@]+"${vars[@]}"}" PATH="$SHIMS:$PATH" "$SCRIPT" "$@" 2>&1 </dev/null)"
+    LOG="$(cd "$REPO" && env SHIM_LOGGED_IN=1 "${vars[@]+"${vars[@]}"}" PATH="$SHIMS:$PATH" "$SCRIPT" "$@" 2>&1 </dev/null)"
   else
-    LOG="$(cd "$REPO" && env "${vars[@]+"${vars[@]}"}" PATH="$SHIMS:$PATH" "$SCRIPT" "$@" 2>&1 <<<"$answer")"
+    LOG="$(cd "$REPO" && env SHIM_LOGGED_IN=1 "${vars[@]+"${vars[@]}"}" PATH="$SHIMS:$PATH" "$SCRIPT" "$@" 2>&1 <<<"$answer")"
   fi
   STATUS=$?
   set -e
@@ -171,6 +211,29 @@ printf '%s\n' "@test/a@0.0.0" "@test/a@1.0.0" >"$WORK/registry"
 run y -- b a
 check "a package with a version other than 0.0.0 on npm: refused, nothing done" \
   nothing_done "@test/a has versions on npm other than 0.0.0"
+
+# npm shows a restricted package only to a user who can read it, so the lookup
+# must be made logged in.
+printf '%s\n' "@test/a@1.0.0" >"$WORK/registry"
+echo "@test/a" >"$WORK/restricted"
+run y -- a
+check "a restricted package on npm, visible only when logged in: refused, nothing done" \
+  nothing_done "@test/a has versions on npm other than 0.0.0"
+: >"$WORK/restricted"
+
+printf '@test/a@0.0.0\tA real release.\n' >"$WORK/registry"
+run y -- a
+check "a 0.0.0 on npm that isn't a placeholder: refused, nothing done" \
+  nothing_done "@test/a@0.0.0 on npm isn't a placeholder"
+
+printf '%s\n' '!error' >"$WORK/registry"
+run y -- a
+check "an npm lookup error other than E404: fails with npm's error, nothing done" \
+  nothing_done "npm error code E500"
+
+: >"$WORK/registry"
+run y SHIM_LOGGED_IN= -- a
+check "not logged in: refused, nothing done" nothing_done "not logged in"
 
 : >"$WORK/registry"
 run y -- a private

@@ -50,7 +50,7 @@ options+=(--userconfig "$npm_home/user-npmrc" --globalconfig "$npm_home/global-n
 # spec starting with `-` isn't read as an option.
 echo '{}' >"$npm_home/package.json"
 set +e
-output="$(cd "$npm_home" && env -i PATH="$PATH" HOME="$npm_home" npm view "${options[@]}" --workspaces false --json -- "$spec" "$field" 2>/dev/null)"
+output="$(cd "$npm_home" && env -i PATH="$PATH" HOME="$npm_home" npm view "${options[@]}" --workspaces false --json -- "$spec" "$field" 2>"$npm_home/stderr")"
 status=$?
 set -e
 
@@ -68,4 +68,5 @@ if [[ "$(jq --raw-output '.error.code? // empty' <<<"$output" 2>/dev/null)" == "
 fi
 
 echo "::error::'npm view $spec' failed with exit code $status: $output" >&2
+cat "$npm_home/stderr" >&2
 exit 1

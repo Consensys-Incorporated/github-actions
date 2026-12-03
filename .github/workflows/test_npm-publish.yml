@@ -50,6 +50,11 @@ jobs:
         run: |
           corepack enable
           actions-repo/npm-publish/test/make-fixture.sh monorepo "$GITHUB_WORKSPACE"
+      # No job here has OIDC, so publish.sh's publish command never runs with
+      # real Yarn. With -h, Yarn still rejects an unknown option or a missing
+      # value, and publishes nothing. Keep in step with publish.sh.
+      - name: Assert Yarn accepts publish.sh's publish options
+        run: yarn npm publish --tag next --staged --provenance -h >/dev/null
       - name: Run action
         id: action
         uses: ./actions-repo/npm-publish
