@@ -12,31 +12,15 @@ permissions:
   contents: read
 
 env:
-  # The fixture published at the root of a branch, for the tests that let the
-  # action download metadata and check out the repository itself. Regenerate
-  # with node-checkout-and-setup/test/publish-fixture.sh after changing the
-  # fixture; the fixture-branch-up-to-date job fails until then.
+  # A Yarn workspace at the root of a branch, for the tests that let the action
+  # download metadata and check out the repository itself. The tests read it as
+  # it is and never compare it with node-checkout-and-setup/test-fixture, so
+  # the fixture can change (by hand, in a pull request or by Renovate) without
+  # republishing the branch. To make these tests use a newer fixture, run
+  # node-checkout-and-setup/test/publish-fixture.sh from main.
   FIXTURE_BRANCH: test-fixtures/node-checkout-and-setup
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # Fixture branch matches the fixture directory
-  # ---------------------------------------------------------------------------
-  fixture-branch-up-to-date:
-    name: Fixture branch is up to date
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Compare fixture branch with node-checkout-and-setup/test-fixture
-        run: |
-          git fetch --depth 1 origin "$FIXTURE_BRANCH"
-          if ! git diff --exit-code --stat FETCH_HEAD HEAD:node-checkout-and-setup/test-fixture; then
-            echo "::error::$FIXTURE_BRANCH differs from node-checkout-and-setup/test-fixture. Run node-checkout-and-setup/test/publish-fixture.sh."
-            exit 1
-          fi
-
   # ---------------------------------------------------------------------------
   # Script tests
   # ---------------------------------------------------------------------------
@@ -99,8 +83,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER_AND_REPO: ${{ github.repository }}
-          FIXTURE: ${{ github.workspace }}/node-checkout-and-setup/test-fixture
+          FIXTURE: ${{ runner.temp }}/fixture-branch
         run: |
+          # The files the downloads must match: the fixture branch's own.
+          git fetch --depth 1 origin "$FIXTURE_BRANCH"
+          mkdir "$FIXTURE"
+          git archive FETCH_HEAD -- .nvmrc package.json yarn.lock | tar -x -C "$FIXTURE"
+
           for visibility in public private; do
             echo "::group::$visibility"
             dir="$(mktemp -d)"
