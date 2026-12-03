@@ -4,6 +4,19 @@
     "config:recommended"
   ],
   "enabledManagers": ["github-actions", "npm"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**",
+    "node-checkout-and-setup/test-fixture/**"
+  ],
   "dependencyDashboard": false,
   "customManagers": [
     {
