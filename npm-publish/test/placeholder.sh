@@ -135,10 +135,31 @@ registry '{"@test/a": {"0.0.0-stage": {"stub": true}}}'
 run "$STAGE" y -- a
 check "stage: only the stub on npm: staged" succeeded "stage publish"
 
+# A placeholder followed by a release: still skipped, so a rerun goes on.
 registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}, "1.0.0": {}}}'
+run "$STAGE" y -- a b
+check "stage: placeholder and a later release on npm: skipped, the others staged" \
+  eval 'succeeded "stage publish" && grep -qF "@test/a (on npm)" <<<"$LOG"'
+
+registry '{"@test/a": {"1.0.0": {}}}'
 run "$STAGE" y -- b a
-check "stage: a version other than 0.0.0 on npm: refused, nothing done" \
+check "stage: versions on npm but no 0.0.0: refused, nothing done" \
   nothing_done "@test/a has versions on npm other than 0.0.0"
+
+# A rejected version is staged again.
+registry '{"@test/a": {"0.0.0-stage": {"stub": true}}}'
+echo '[{"packageName": "@test/a", "version": "0.0.0", "status": "rejected"}]' >"$WORK/staged.json"
+run "$STAGE" y -- a
+check "stage: listed as rejected by npm stage list: staged again" succeeded "stage publish"
+
+# A failed lookup inside a test must still stop the script.
+registry '{"@test/a": {"0.0.0-stage": {"stub": true}}}'
+run "$STAGE" y SHIM_FAIL_VIEW=@test/a@0.0.0-stage -- a
+check "stage: the stub lookup fails: fails with npm's error, nothing done" nothing_done "npm error code E500"
+registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
+run "$STAGE" y SHIM_FAIL_VIEW=@test/a@0.0.0 -- a
+check "stage: the placeholder lookup fails: fails with npm's error, nothing done" \
+  eval 'nothing_done "npm error code E500" && ! grep -qF "isn'"'"'t a placeholder" <<<"$LOG"'
 
 # A 0.0.0-stage that isn't the registry's stub is a version like any other.
 registry '{"@test/a": {"0.0.0-stage": {}}}'
@@ -170,6 +191,11 @@ run "$STAGE" y SHIM_LOGGED_IN= -- a
 check "stage: not logged in: refused, nothing done" nothing_done "not logged in"
 run "$STAGE" y SHIM_NPM_VERSION=11.14.1 -- a
 check "stage: npm older than 11.15.0: refused, nothing done" nothing_done "npm 11.15.0 or later is required"
+run "$STAGE" y "SHIM_NPM_VERSION=Now using node v22" -- a
+check "stage: npm --version prints something else: refused, nothing done" nothing_done "npm 11.15.0 or later is required"
+mkdir -p "$WORK/o'brien"
+run "$STAGE" n "TMPDIR=$WORK/o'brien" -- a
+check "stage: a temporary directory with a quote in its path: removed" eval '[[ -z "$(ls -A "$WORK/o'"'"'brien")" ]]'
 run "$STAGE" y -- a private
 check "stage: private package: refused, nothing done" nothing_done "@test/private"
 run "$STAGE" y -- a restricted
@@ -257,6 +283,11 @@ registry '{"!error": {}}'
 run "$DEPRECATE" y -- a
 check "deprecate: an npm lookup error other than E404: fails, nothing done" \
   nothing_done "npm error code E500"
+registry '{"b": {"0.0.0": {"description": "Placeholder."}}}'
+run "$DEPRECATE" y SHIM_FAIL_VIEW=b@0.0.0 -- b
+check "deprecate: a version lookup fails: fails with npm's error, nothing done" nothing_done "npm error code E500"
+run "$DEPRECATE" y SHIM_NPM_VERSION=10.9.0 -- b
+check "deprecate: any npm version" succeeded "deprecate b@0.0.0"
 
 registry '{"b": {"0.0.0": {"description": "Placeholder."}}}'
 run "$DEPRECATE" y SHIM_LOGGED_IN= -- b

@@ -133,8 +133,8 @@ includes a package:
 
    The script takes one or more package directories. It reads each package's `name`,
    `description`, `license` and `repository`, and fails before staging anything if a package is
-   private, sets `publishConfig.access` to `"restricted"`, has a version on npm other than `0.0.0`,
-   or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so that a
+   private, sets `publishConfig.access` to `"restricted"`, has versions on npm but no `0.0.0`, or
+   has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so that a
    restricted package the user can read isn't taken for a new one. It skips a package whose `0.0.0`
    is already staged or already on npm, so running it again with the same arguments finishes a run
    that stopped partway. After confirmation, it stages `<name>@0.0.0` with `npm stage publish
@@ -147,7 +147,8 @@ includes a package:
    it does for `npm login`.
 
    When a new package is staged, the registry creates it with a `0.0.0-stage` version marked as a
-   stub, which stays. The scripts don't count it as a release.
+   stub, which stays. Neither the scripts nor the action count it as a version: until the
+   placeholder is approved, the action fails a release of that package as never published.
 
    A package that was unpublished from npm reads as never published. npm refuses to publish a
    version that was ever published, so the placeholder fails if that package once had `0.0.0`.

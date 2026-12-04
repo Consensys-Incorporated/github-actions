@@ -44,10 +44,10 @@ version_at_least() {
   done
 }
 
-# Usage: setup <minimum npm version>
+# Usage: setup <minimum npm version, or "" for any>
 # Checks for jq and npm, creates the temporary directory `work` (removed on
 # exit), and sets `user` to the npm user that is logged in. Exits if npm is
-# too old or nobody is logged in.
+# older than <minimum npm version>, or nobody is logged in.
 setup() {
   local tool npm_version
   for tool in jq npm; do
@@ -58,18 +58,23 @@ setup() {
   done
 
   work="$(mktemp -d "${TMPDIR:-/tmp}/npm-placeholder.XXXXXX")"
-  # shellcheck disable=SC2064 # Expand now: `work` is global.
-  trap "rm -rf -- '$work'" EXIT
+  trap 'rm -rf -- "$work"' EXIT
   # npm loads the .npmrc next to the nearest package.json above its working
   # directory as project configuration. With a package.json of its own here,
   # npm doesn't look further up, for example in /tmp, where anyone could put a
   # package.json and an .npmrc that sets a proxy and reads the npm token.
   echo '{}' >"$work/package.json"
 
-  npm_version="$(cd "$work" && npm --version)"
-  if ! version_at_least "$npm_version" "$1"; then
-    echo "error: npm $1 or later is required; found $npm_version." >&2
-    exit 1
+  if [[ -n "${1:-}" ]]; then
+    npm_version="$(cd "$work" && npm --version)"
+    if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+      printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
+      exit 1
+    fi
+    if ! version_at_least "$npm_version" "$1"; then
+      echo "error: npm $1 or later is required; found $npm_version." >&2
+      exit 1
+    fi
   fi
 
   registry_options ""
@@ -122,12 +127,14 @@ npm_view() {
 # that stub is there. npm reports a restricted package only to a user who can
 # read it. An unpublished package reads as not on npm.
 read_versions() {
-  local all
+  local all is_stub
   all="$(npm_view "$1" versions)"
   live="$(grep -vxF -- "$stub_version" <<<"$all" || true)"
   stub=false
   if grep -qxF -- "$stub_version" <<<"$all"; then
-    if [[ "$(npm_view "$1@$stub_version" stub)" == "true" ]]; then
+    # Assigned first: in a test, a failed lookup wouldn't stop the script.
+    is_stub="$(npm_view "$1@$stub_version" stub)"
+    if [[ "$is_stub" == "true" ]]; then
       stub=true
     else
       live="$all"
@@ -135,10 +142,17 @@ read_versions() {
   fi
 }
 
-# Usage: is_placeholder <name>
-# Succeeds if <name>@0.0.0 on npm is a placeholder.
-is_placeholder() {
-  [[ "$(npm_view "$1@$version" description)" == Placeholder.* ]]
+# Usage: read_placeholder <name>
+# Sets `placeholder` to "true" if <name>@0.0.0 on npm is a placeholder, and
+# "false" if not. Exits if npm can't be asked. Call it as a command, not in a
+# condition or a command substitution, where `set -e` doesn't apply.
+read_placeholder() {
+  local description
+  description="$(npm_view "$1@$version" description)"
+  placeholder=false
+  if [[ "$description" == Placeholder.* ]]; then
+    placeholder=true
+  fi
 }
 
 # Usage: read_package <directory>

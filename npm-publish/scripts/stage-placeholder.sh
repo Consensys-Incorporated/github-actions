@@ -17,8 +17,8 @@
 # For each directory, reads `name`, `description`, `license` and `repository`
 # from its package.json, and fails before staging anything if the package is
 # private, has an invalid name, sets `publishConfig.access` to "restricted",
-# has a version on npm other than 0.0.0 (not counting the 0.0.0-stage stub
-# the registry creates for a new package), or has a 0.0.0 that isn't a
+# has versions on npm but no 0.0.0 (not counting the 0.0.0-stage stub the
+# registry creates for a new package), or has a 0.0.0 that isn't a
 # placeholder. npm is asked logged in, so that a restricted package the user
 # can see isn't taken for a new one. A package whose 0.0.0 is already on npm,
 # or already staged, is skipped, so running the script again finishes a run
@@ -46,7 +46,8 @@ if ! staged="$(cd "$work" && npm stage list --registry "$registry" --json)"; the
   echo "error: 'npm stage list' failed." >&2
   exit 1
 fi
-staged="$(jq --raw-output '.[]? | "\(.packageName)@\(.version)"' <<<"${staged:-[]}")"
+staged="$(jq --raw-output '.[]? | select(.status == "staged" or .status == "validating")
+  | "\(.packageName)@\(.version)"' <<<"${staged:-[]}")"
 
 names=()
 # For each package: "stage", "staged" (already staged) or "on npm".
@@ -54,18 +55,20 @@ actions=()
 for dir in "$@"; do
   read_package "$dir"
   read_versions "$name"
-  if [[ -z "$live" ]]; then
+  if grep -qxF -- "$version" <<<"$live"; then
+    # Later releases don't matter: the placeholder is there.
+    read_placeholder "$name"
+    if [[ "$placeholder" != "true" ]]; then
+      echo "error: $name@$version on npm isn't a placeholder." >&2
+      exit 1
+    fi
+    action="on npm"
+  elif [[ -z "$live" ]]; then
     if grep -qxF -- "$name@$version" <<<"$staged"; then
       action=staged
     else
       action=stage
     fi
-  elif [[ "$live" == "$version" ]]; then
-    if ! is_placeholder "$name"; then
-      echo "error: $name@$version on npm isn't a placeholder." >&2
-      exit 1
-    fi
-    action="on npm"
   else
     echo "error: $name has versions on npm other than $version. It doesn't need a placeholder." >&2
     exit 1
