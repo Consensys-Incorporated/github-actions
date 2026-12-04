@@ -124,33 +124,50 @@ OIDC can publish only a package that is already on npm, with its trusted publish
 a package's first version can't come from this action. Instead, before the release that first
 includes a package:
 
-1. Publish an empty placeholder version, `0.0.0`, from a workstation, logged in to npm (`npm
-   login`) as a user who can publish new packages in the package's scope:
+1. Stage an empty placeholder version, `0.0.0`, from a workstation with npm 11.15.0 or later,
+   logged in to npm (`npm login`) as a user who can publish new packages in the package's scope:
 
    ```sh
-   path/to/github-actions/npm-publish/scripts/publish-placeholder.sh packages/new-package
+   path/to/github-actions/npm-publish/scripts/stage-placeholder.sh packages/new-package
    ```
 
    The script takes one or more package directories. It reads each package's `name`,
-   `description`, `license` and `repository`, and fails before publishing anything if a package
-   is private, sets `publishConfig.access` to `"restricted"`, has a version on npm other than
-   `0.0.0`, or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so
-   that a restricted package the user can read isn't taken for a new one. After confirmation, it
-   publishes `<name>@0.0.0` with `--access public`, containing only `package.json` and a
-   `README.md` that says it's a placeholder, and deprecates that version. A package whose only
-   version on npm is a placeholder `0.0.0` is only deprecated, so if a run stops partway (for
-   example, when a one-time password times out), running it again with the same arguments
-   finishes the job. A package that fails doesn't stop the others; the script lists the failures
-   at the end. It builds and publishes the placeholder in a new temporary directory, with a
-   `package.json` of its own, so nothing from the repository runs, and no `.npmrc` applies other
-   than the user's and the global one. Unlike the action's lookups, the script's run with the
-   user's environment, so a proxy or a version manager's `npm` works as it does for `npm login`.
+   `description`, `license` and `repository`, and fails before staging anything if a package is
+   private, sets `publishConfig.access` to `"restricted"`, has a version on npm other than `0.0.0`,
+   or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so that a
+   restricted package the user can read isn't taken for a new one. It skips a package whose `0.0.0`
+   is already staged or already on npm, so running it again with the same arguments finishes a run
+   that stopped partway. After confirmation, it stages `<name>@0.0.0` with `npm stage publish
+   --access public`, containing only `package.json` and a `README.md` that says it's a
+   placeholder. Staging doesn't ask for two-factor authentication. A package that fails doesn't
+   stop the others; the script lists the failures at the end. It builds the placeholder in a new
+   temporary directory, with a `package.json` of its own, so nothing from the repository runs,
+   and no `.npmrc` applies other than the user's and the global one. Unlike the action's lookups,
+   the script's run with the user's environment, so a proxy or a version manager's `npm` works as
+   it does for `npm login`.
+
+   When a new package is staged, the registry creates it with a `0.0.0-stage` version marked as a
+   stub, which stays. The scripts don't count it as a release.
 
    A package that was unpublished from npm reads as never published. npm refuses to publish a
    version that was ever published, so the placeholder fails if that package once had `0.0.0`.
-2. Within 2 days of the release, configure the package's trusted publisher (see
+2. Approve the staged versions on npmjs.com, under the account's staged packages. One two-factor
+   check approves a batch of up to 100 versions, where npm offers batch actions.
+3. Deprecate the placeholders, with the same arguments:
+
+   ```sh
+   path/to/github-actions/npm-publish/scripts/deprecate-placeholder.sh packages/new-package
+   ```
+
+   It deprecates each package's `0.0.0`, and its `0.0.0-stage` stub, in one write per package, so
+   npm asks for two-factor authentication once per package. It skips a package whose placeholder
+   is already deprecated, and lists a package whose `0.0.0` isn't on npm yet (an approved version
+   can take a few minutes to appear) without stopping the others. If any package is listed, or
+   fails, it exits with an error; running it again later finishes the job. It refuses a `0.0.0`
+   that isn't a placeholder.
+4. Within 2 days of the release, configure the package's trusted publisher (see
    [Trusted publishers](#trusted-publishers)).
-3. Release as usual. The action publishes the release version with OIDC, with the `npm-tag`
+5. Release as usual. The action publishes the release version with OIDC, with the `npm-tag`
    dist-tag. Until a version is published as `latest`, `latest` is the placeholder.
 
 The action never publishes `0.0.0`, so the placeholder can't collide with a release. If a release
@@ -199,7 +216,7 @@ configuration and run the release again, and check which versions are staged bef
   the report.
 - Packages are published only with OIDC, staged, with provenance for public repositories. The
   action takes no token, and unsets `YARN_NPM_AUTH_TOKEN`. A package's first version is a
-  placeholder published from a workstation by `scripts/publish-placeholder.sh` (see
+  placeholder staged from a workstation by `scripts/stage-placeholder.sh` (see
   [New packages](#new-packages)), which builds it in a temporary directory, so no repository code
   runs there either.
 - No manifest value is interpolated into a `run:` step, and none is printed where the runner could
