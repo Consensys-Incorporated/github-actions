@@ -7,17 +7,20 @@
 #     "deprecated"}}}. {"!error": {}} makes `view` fail with E500.
 #   restricted: package names, one per line, visible only when logged in.
 #   staged.json: the staged versions, as `npm stage list --json` prints them.
-#   log: what it publishes, stages and deprecates, one line each.
+#   trust.json: {"<name>": [<configuration>, ...]}, trusted publishers as
+#     `npm trust list --json` prints them.
+#   log: what it stages, deprecates and configures, one line each.
 # Logged in means SHIM_LOGGED_IN is set. SHIM_NPM_VERSION is the version it
 # reports (default 11.20.0). SHIM_FAIL_VIEW names a spec whose `view` fails
-# with E500. SHIM_FAIL_STAGE and SHIM_FAIL_DEPRECATE name a
-# package whose stage or deprecation fails.
+# with E500. SHIM_FAIL_STAGE, SHIM_FAIL_DEPRECATE and SHIM_FAIL_TRUST name a
+# package whose stage, deprecation or trusted publisher configuration fails.
 #
 # Every command fails unless it runs in a directory with its own package.json
 # and no .npmrc (npm would otherwise load an .npmrc from a parent directory),
 # and unless its options include `--registry https://registry.npmjs.org` and,
 # for a scoped package, `--@<scope>:registry=https://registry.npmjs.org`
-# (except `stage list`, which takes only --registry).
+# (except `stage list` and `trust`, which take only --registry; `trust`
+# rejects any other unknown option, as npm 11 does).
 #   --version
 #   whoami [options]: prints "tester".
 #   view [options] -- <spec> versions|description|stub|deprecated: as npm,
@@ -26,6 +29,10 @@
 #   stage publish [options]: stages the package in the current directory;
 #     adds the registry's 0.0.0-stage stub if the package is new.
 #   deprecate [options] -- <name>@<version>[ || <version>...] <message>
+#   trust list [options] --json -- <name>: one JSON object per configuration,
+#     with blank lines between them, as npm prints them.
+#   trust github [options] -- <name>: adds a configuration from --repo,
+#     --file, --env and --allow-stage-publish; requires --yes.
 
 state="$(cd "$(dirname "$0")/.." && pwd)"
 registry="$state/registry.json"
@@ -40,8 +47,8 @@ if [[ ! -f package.json || -e .npmrc ]]; then
 fi
 command="$1"
 shift
-if [[ "$command" == "stage" ]]; then
-  command="stage $1"
+if [[ "$command" == "stage" || "$command" == "trust" ]]; then
+  command="$command $1"
   shift
 fi
 options=()
@@ -50,7 +57,7 @@ while (($# > 0)) && [[ "$1" != "--" ]]; do
   shift
 done
 case "$command" in
-  view | deprecate) spec="$2" ;;
+  view | deprecate | "trust list" | "trust github") spec="$2" ;;
   "stage publish") spec="$(jq -r .name package.json)" ;;
   *) spec="" ;;
 esac
@@ -60,9 +67,9 @@ if [[ " ${options[*]} " != *" --registry https://registry.npmjs.org "* ]]; then
   echo "npm shim: $command without --registry https://registry.npmjs.org" >&2
   exit 1
 fi
-if [[ "$command" == "stage list" ]]; then
+if [[ "$command" == "stage list" || "$command" == trust* ]]; then
   if [[ " ${options[*]} " == *":registry="* ]]; then
-    echo "npm shim: stage list with a scope's registry" >&2
+    echo "npm shim: $command with a scope's registry" >&2
     exit 1
   fi
 elif [[ "$name" == @*/* && " ${options[*]} " != *" --${name%%/*}:registry=https://registry.npmjs.org "* ]]; then
@@ -141,6 +148,44 @@ case "$command" in
       ($range | split(" || ")) as $versions
       | .[$name] |= with_entries(if (.key | IN($versions[])) then .value.deprecated = $message else . end)'
     echo "deprecate $spec" >>"$state/log"
+    ;;
+  "trust list")
+    if [[ " ${options[*]} " != *" --json "* ]]; then
+      echo "npm shim: trust list without --json" >&2
+      exit 1
+    fi
+    jq --compact-output --arg name "$name" '.[$name] // [] | .[]' "$state/trust.json" | awk '{ print; print "" }'
+    ;;
+  "trust github")
+    repo="" file="" env="" permissions="[]" yes=""
+    set -- "${options[@]}"
+    while (($# > 0)); do
+      case "$1" in
+        --registry) shift 2 ;;
+        --repo) repo="$2" && shift 2 ;;
+        --file) file="$2" && shift 2 ;;
+        --env) env="$2" && shift 2 ;;
+        --allow-stage-publish) permissions='["createStagedPackage"]' && shift ;;
+        --yes) yes=1 && shift ;;
+        *)
+          echo "npm error code EUSAGE: Unknown flag: $1" >&2
+          exit 1
+          ;;
+      esac
+    done
+    if [[ -z "$yes" || "$permissions" == "[]" ]]; then
+      echo "npm shim: trust github without --yes or a permission" >&2
+      exit 1
+    fi
+    if [[ "$name" == "${SHIM_FAIL_TRUST:-}" ]]; then
+      echo "npm shim: configuring $name fails" >&2
+      exit 1
+    fi
+    jq --arg name "$name" --arg repo "$repo" --arg file "$file" --arg env "$env" \
+      --argjson permissions "$permissions" '.[$name] += [{id: "id-\($name)", type: "github",
+        file: $file, repository: $repo, environment: $env, permissions: $permissions}]' \
+      "$state/trust.json" >"$state/trust.json.new" && mv "$state/trust.json.new" "$state/trust.json"
+    echo "trust github $name $repo $file $env" >>"$state/log"
     ;;
   *)
     echo "npm shim: unexpected command $command" >&2

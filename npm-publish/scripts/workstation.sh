@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by the scripts that run on a workstation, logged in to npm:
-# stage-placeholder.sh and deprecate-placeholder.sh. Not for CI.
+# stage-placeholder.sh, deprecate-placeholder.sh and
+# configure-trusted-publisher.sh. Not for CI.
 #
 # Unlike the action's npm-view.sh, these run npm with the user's environment
 # and configuration: their login, and any proxy or version manager they need.
@@ -175,11 +176,11 @@ read_package() {
     echo "error: $name ($manifest) is private." >&2
     exit 1
   fi
-  # The placeholder is published with --access public, a package's access
-  # applies to all its versions, and the action publishes only public
-  # packages.
+  # The action publishes only public packages, and the placeholder is
+  # published with --access public, which applies to all of a package's
+  # versions.
   if [[ "$(jq '.publishConfig.access? == "restricted"' "$manifest")" == "true" ]]; then
-    echo "error: $name ($manifest) is restricted. The placeholder would make it public." >&2
+    echo "error: $name ($manifest) is restricted. The action publishes only public packages." >&2
     exit 1
   fi
   # shellcheck disable=SC2154 # `names` is the caller's.

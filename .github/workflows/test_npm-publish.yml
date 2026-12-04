@@ -19,7 +19,7 @@ env:
 
 jobs:
   # publish.sh mode selection and main.sh checks, with yarn and npm shimmed,
-  # environment.sh's unsetting of YARN_* variables, and the placeholder scripts
+  # environment.sh's unsetting of YARN_* variables, and the workstation scripts
   # with npm shimmed.
   modes:
     name: Publish modes
@@ -31,6 +31,7 @@ jobs:
       - run: npm-publish/test/publish-modes.sh
       - run: npm-publish/test/environment-variables.sh
       - run: npm-publish/test/placeholder.sh
+      - run: npm-publish/test/trusted-publisher.sh
 
   # The remaining jobs run the action with real Yarn against fixture projects
   # built in the workspace root. None has id-token: write, so no OIDC.
