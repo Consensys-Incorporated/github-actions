@@ -200,15 +200,17 @@ path/to/github-actions/npm-publish/scripts/configure-trusted-publisher.sh \
 
 The script takes one or more package directories, the calling workflow's file name and the publish
 job's environment. It reads the repository from each package's `repository.url`, and fails before
-configuring anything if one isn't on GitHub, if the packages' repositories differ, or if a package
-isn't on npm yet. It warns if the workflow isn't in the repository's `.github/workflows`. It skips
-a package whose configuration already matches, and lists one whose configuration differs, with its
-id, without changing it: npm allows one configuration per package, so revoke that one first with
-`npm trust revoke <package> --id=<id>`. After confirmation, it creates the rest with `npm trust
-github`, allowing only staged publishing, 2 seconds apart to avoid npm's rate limit. npm asks for
-two-factor authentication on the first, and its page offers to skip it for the next 5 minutes, so
-the rest don't ask. A package that fails doesn't stop the others; running the script again with
-the same arguments finishes the job. A configuration can also be made by hand on npmjs.com, in the
+configuring anything if one isn't on GitHub, if the packages' repositories differ (ignoring case),
+or if a package isn't on npm yet. It warns if the workflow isn't in the repository's
+`.github/workflows`. It skips a package whose configuration already matches and allows only staged
+publishing, and lists one whose configuration differs, with its id, without changing it: npm allows
+one configuration per package, so revoke that one first with `npm trust revoke <package> --id=<id>`.
+After confirmation, it creates the rest with `npm trust github`, allowing only staged publishing, 2
+seconds apart to avoid npm's rate limit. npm asks for two-factor authentication on the first, and
+its page offers to skip it for the next 5 minutes, so the rest don't ask. A package that fails
+doesn't stop the others; running the script again with the same arguments finishes the job. npm
+doesn't say whether a configuration has expired, so the script skips an expired one that matches:
+revoke it and run the script again. A configuration can also be made by hand on npmjs.com, in the
 package's settings, under trusted publishing.
 
 npm requires a new trusted publisher configuration to publish successfully within 2 days, or the

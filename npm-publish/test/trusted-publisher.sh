@@ -112,6 +112,8 @@ not_asked() {
     ! grep -qF "Continue?" <<<"$LOG"
 }
 check "matching configurations: skipped, without asking" not_asked
+check "matching configurations: notes that an expired one can't be told apart" \
+  grep -qF "can't tell an expired one" <<<"$LOG"
 
 # The repository's case doesn't matter.
 jq '.["@test/a"][0].repository = "O/R"' "$WORK/trust.json" >"$WORK/trust.json.new"
@@ -132,6 +134,15 @@ differs() {
     grep -qF "npm trust revoke" <<<"$LOG"
 }
 check "configurations that differ (workflow, permissions): listed with their id, left alone" differs
+
+# A configuration that also allows publishing without staging isn't stage-only.
+cp "$WORK/trust.json" "$WORK/trust.json.saved"
+jq -n '{"@test/a": [{id: "3", type: "github", repository: "o/r", file: "release.yml",
+  environment: "npm-publish", permissions: ["createPackage", "createStagedPackage"]}]}' >"$WORK/trust.json"
+run y -- "${ARGS[@]}" a
+check "a configuration that also allows direct publishing: differs" \
+  eval '((STATUS != 0)) && grep -qF "permissions: createPackage, createStagedPackage (id 3)" <<<"$LOG"'
+mv "$WORK/trust.json.saved" "$WORK/trust.json"
 run y -- "${ARGS[@]}" a b c
 differs_only() {
   ((STATUS != 0)) && [[ ! -s "$WORK/log" ]] && grep -qF "npm trust revoke" <<<"$LOG"
@@ -160,6 +171,42 @@ missing_workflow() {
     log_is "trust github @test/a o/r publish.yml npm-publish"
 }
 check "a workflow not in .github/workflows: warns, goes on" missing_workflow
+
+# Repository URL forms.
+mkdir -p "$REPO/u"
+for url in "git+https://github.com/o/r.git#main" "https://GitHub.com/o/r" "https://www.github.com/o/r/" \
+  "ssh://user@github.com/o/r.git" "git+ssh://git@github.com/o/r.git" "git@github.com:o/r" "o/r"; do
+  jq -n --arg url "$url" '{name: "u", repository: {url: $url}}' >"$REPO/u/package.json"
+  jq --argjson p "$PLACEHOLDER" '.u = $p' "$WORK/registry.json" >"$WORK/registry.json.new"
+  mv "$WORK/registry.json.new" "$WORK/registry.json"
+  echo '{}' >"$WORK/trust.json"
+  run y -- "${ARGS[@]}" u
+  check "repository $url: o/r" log_is "trust github u o/r release.yml npm-publish"
+done
+for url in "./packages" "../x" "https://gitlab.com/o/r" "https://github.com/o/r/tree/main" "https://github.com.evil/o/r"; do
+  jq -n --arg url "$url" '{name: "u", repository: $url}' >"$REPO/u/package.json"
+  run y -- "${ARGS[@]}" u
+  check "repository $url: refused" nothing_done "has no GitHub repository"
+done
+
+# Repositories that differ only in case are the same.
+echo '{"name": "b", "repository": "github:O/R"}' >"$REPO/b/package.json"
+echo '{}' >"$WORK/trust.json"
+run y -- "${ARGS[@]}" a b
+check "repositories that differ only in case: the same" \
+  log_is "$(printf '%s\n' "trust github @test/a o/r release.yml npm-publish" "sleep 2" "trust github b o/r release.yml npm-publish")"
+echo '{"name": "b", "repository": "github:o/r"}' >"$REPO/b/package.json"
+
+# A failed lookup isn't reported as "not on npm".
+echo '{}' >"$WORK/trust.json"
+run y SHIM_FAIL_VIEW=@test/a -- "${ARGS[@]}" a
+check "the npm lookup fails: fails with npm's error, not as not on npm" \
+  eval 'nothing_done "npm error code E500" && ! grep -qF "isn'"'"'t on npm" <<<"$LOG"'
+
+echo '{"name": "restricted", "publishConfig": {"access": "restricted"}, "repository": "o/r"}' >"$REPO/u/package.json"
+run y -- "${ARGS[@]}" u
+check "restricted package: refused, without mentioning a placeholder" \
+  eval 'nothing_done "is restricted. The action publishes only public packages." && ! grep -qF placeholder <<<"$LOG"'
 
 echo '{}' >"$WORK/trust.json"
 run y -- "${ARGS[@]}" a other
