@@ -9,7 +9,8 @@
 #   staged.json: the staged versions, as `npm stage list --json` prints them.
 #   log: what it publishes, stages and deprecates, one line each.
 # Logged in means SHIM_LOGGED_IN is set. SHIM_NPM_VERSION is the version it
-# reports (default 11.20.0). SHIM_FAIL_STAGE and SHIM_FAIL_DEPRECATE name a
+# reports (default 11.20.0). SHIM_FAIL_VIEW names a spec whose `view` fails
+# with E500. SHIM_FAIL_STAGE and SHIM_FAIL_DEPRECATE name a
 # package whose stage or deprecation fails.
 #
 # Every command fails unless it runs in a directory with its own package.json
@@ -84,7 +85,7 @@ case "$command" in
     ;;
   view)
     field="$3"
-    if jq -e 'has("!error")' "$registry" >/dev/null; then
+    if jq -e 'has("!error")' "$registry" >/dev/null || [[ "$spec" == "${SHIM_FAIL_VIEW:-}" ]]; then
       echo '{"error": {"code": "E500"}}'
       echo "npm error code E500" >&2
       exit 1

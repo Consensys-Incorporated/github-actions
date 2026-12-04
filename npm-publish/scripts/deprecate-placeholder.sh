@@ -32,7 +32,7 @@ if (($# == 0)) || [[ "$1" == "-h" || "$1" == "--help" ]]; then
   exit $(($# == 0))
 fi
 
-setup 11.15.0
+setup ""
 
 names=()
 # For each package: "deprecate", "deprecated" (already) or "not on npm".
@@ -44,7 +44,8 @@ for dir in "$@"; do
   read_versions "$name"
   range=""
   if grep -qxF -- "$version" <<<"$live"; then
-    if ! is_placeholder "$name"; then
+    read_placeholder "$name"
+    if [[ "$placeholder" != "true" ]]; then
       echo "error: $name@$version on npm isn't a placeholder." >&2
       exit 1
     fi
@@ -53,7 +54,8 @@ for dir in "$@"; do
       targets=("$stub_version" "$version")
     fi
     for target in "${targets[@]}"; do
-      if [[ "$(npm_view "$name@$target" deprecated)" != "$deprecation" ]]; then
+      message="$(npm_view "$name@$target" deprecated)"
+      if [[ "$message" != "$deprecation" ]]; then
         range="${range:+$range || }$target"
       fi
     done
