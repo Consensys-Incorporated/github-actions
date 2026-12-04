@@ -190,11 +190,11 @@ read_package() {
     echo "error: $name ($manifest) is private." >&2
     exit 1
   fi
-  # The placeholder is published with --access public, a package's access
-  # applies to all its versions, and the action publishes only public
-  # packages.
+  # The action publishes only public packages, and the placeholder is
+  # published with --access public, which applies to all of a package's
+  # versions.
   if [[ "$(jq '.publishConfig.access? == "restricted"' "$manifest")" == "true" ]]; then
-    echo "error: $name ($manifest) is restricted. The placeholder would make it public." >&2
+    echo "error: $name ($manifest) is restricted. The action publishes only public packages." >&2
     exit 1
   fi
   # shellcheck disable=SC2154 # `names` is the caller's.

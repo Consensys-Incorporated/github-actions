@@ -20,10 +20,11 @@
 # fails before configuring anything if the package is private, has an invalid
 # name, sets `publishConfig.access` to "restricted", isn't on npm yet (publish
 # its placeholder first), or has a repository that isn't on GitHub, or if the
-# packages' repositories differ. Warns if <file> isn't in the repository's
-# .github/workflows. A package whose configuration already matches is
-# skipped. A package with a configuration that differs is listed and left
-# alone: npm allows one per package, so revoke it first. After confirmation,
+# packages' repositories differ, ignoring case. Warns if <file> isn't in the
+# repository's .github/workflows. A package whose configuration already
+# matches, stage-only, is skipped; npm doesn't say whether one has expired. A
+# package with a configuration that differs is listed and left alone: npm
+# allows one per package, so revoke it first. After confirmation,
 # creates the rest, 2 seconds apart, as npm recommends. A package that fails
 # doesn't stop the others. If any package failed or differs, the script lists
 # them at the end and exits with an error; running it again with the same
@@ -85,19 +86,32 @@ setup 11.15.0
 # Prints <owner>/<repo> from the `repository` of <manifest>, or nothing if it
 # isn't a GitHub repository.
 github_repository() {
-  local url
+  local url owner repo
   url="$(jq --raw-output '.repository | if type == "object" then .url else . end // ""' "$1")"
   url="${url#git+}"
-  local part='[A-Za-z0-9_.-]+'
-  if [[ "$url" =~ ^(https?|git|ssh)://(git@)?github\.com[:/]($part)/($part)/?$ ||
-    "$url" =~ ^git@github\.com:($part)/($part)$ ]]; then
-    url="${BASH_REMATCH[${#BASH_REMATCH[@]} - 2]}/${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}"
-  elif [[ "$url" =~ ^(github:)?($part)/($part)$ ]]; then
-    url="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
-  else
+  # A branch or commit after `#` isn't part of the repository.
+  url="${url%%#*}"
+  # Owner and repository names don't start with a dot, so `./packages` isn't
+  # one.
+  local part='[A-Za-z0-9_-][A-Za-z0-9_.-]*'
+  local host='([^@/:]+@)?(www\.)?github\.com'
+  # Host names are case-insensitive.
+  local lower
+  lower="$(tr '[:upper:]' '[:lower:]' <<<"$url")"
+  if [[ "$lower" =~ ^(https?|git|ssh|git\+ssh)://$host(:[0-9]+)?/ || "$lower" =~ ^[^@/:]+@(www\.)?github\.com: ]]; then
+    url="${url:${#BASH_REMATCH[0]}}"
+    url="${url%/}"
+  elif [[ "$url" =~ ^github: ]]; then
+    url="${url#github:}"
+  elif [[ "$url" == *:* ]]; then
     return 0
   fi
-  echo "${url%.git}"
+  if [[ ! "$url" =~ ^($part)/($part)$ ]]; then
+    return 0
+  fi
+  owner="${BASH_REMATCH[1]}"
+  repo="${BASH_REMATCH[2]%.git}"
+  echo "$owner/$repo"
 }
 
 repository=""
@@ -115,11 +129,14 @@ for dir in "${dirs[@]}"; do
   fi
   if [[ -z "$repository" ]]; then
     repository="$repo"
-  elif [[ "$repo" != "$repository" ]]; then
+  # GitHub names are case-insensitive.
+  elif [[ "$(tr '[:upper:]' '[:lower:]' <<<"$repo")" != "$(tr '[:upper:]' '[:lower:]' <<<"$repository")" ]]; then
     echo "error: $name's repository is $repo, but ${names[0]}'s is $repository." >&2
     exit 1
   fi
-  if [[ -z "$(npm_view "$name" versions)" ]]; then
+  # Assigned first: in a test, a failed lookup wouldn't stop the script.
+  versions="$(npm_view "$name" versions)"
+  if [[ -z "$versions" ]]; then
     echo "error: $name isn't on npm. Publish its placeholder first (publish-placeholder.sh)." >&2
     exit 1
   fi
@@ -136,7 +153,7 @@ for dir in "${dirs[@]}"; do
   elif jq --exit-status --arg repo "$repository" --arg file "$workflow" --arg env "$environment" '
     any(.[]; .type == "github" and (.repository | ascii_downcase) == ($repo | ascii_downcase)
       and .file == $file and .environment == $env
-      and (.permissions // [] | index("createStagedPackage")))' <<<"$configs" >/dev/null; then
+      and .permissions == ["createStagedPackage"])' <<<"$configs" >/dev/null; then
     action=configured
   else
     action=differs
@@ -162,6 +179,12 @@ echo "  environment: $environment"
 for i in "${!names[@]}"; do
   echo "  ${names[i]} (${actions[i]})"
 done
+if [[ " ${actions[*]} " == *" configured "* ]]; then
+  echo "A package listed as configured is skipped. npm expires a configuration that hasn't"
+  echo "published within 2 days of its creation, and this script can't tell an expired one from"
+  echo "one that works: if a configuration is older than that and hasn't published yet, revoke it"
+  echo "(\`npm trust revoke <package> --id=<id>\`) and run this script again."
+fi
 
 # Usage: report_differs
 # Lists the packages whose configuration differs, and returns 1 if there are
