@@ -184,6 +184,14 @@ or expired, the publish of that package fails, and the packages before it in the
 already been staged. Staged versions don't go live until someone approves them on npm. Fix the
 configuration and run the release again, and check which versions are staged before approving any.
 
+## Approving staged versions
+
+Each published version is [staged](https://docs.npmjs.com/staged-publishing/) and goes live only
+after a maintainer of the package approves it with two-factor authentication. On npmjs.com, open
+**Staged Packages** in your account settings, select **Add to batch** on each version of the
+release, and click **Approve (N)**. Alternatively, run `npm stage approve <stage-id>` for each
+stage ID printed in the publish job's log.
+
 ## Security
 
 - No repository-controlled code runs from the sanitize step onward: no repository `.yarnrc.yml`,
