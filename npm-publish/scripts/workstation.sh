@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by the scripts that run on a workstation, logged in to npm:
-# stage-placeholder.sh and deprecate-placeholder.sh. Not for CI.
+# stage-placeholder.sh, deprecate-placeholder.sh and
+# configure-trusted-publisher.sh. Not for CI.
 #
 # Unlike the action's npm-view.sh, these run npm with the user's environment
 # and configuration: their login, and any proxy or version manager they need.

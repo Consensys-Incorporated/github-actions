@@ -125,6 +125,6 @@ fi
 if ((status != 0)); then
   exit "$status"
 fi
-echo "Done. Configure each package's trusted publisher within 2 days of the release that first"
-echo "publishes it: npm expires a configuration that hasn't published by then."
-printf '  https://www.npmjs.com/package/%s/access\n' "${names[@]}"
+echo "Done. Within 2 days of the release that first publishes these packages, configure their"
+echo "trusted publishers with configure-trusted-publisher.sh: npm expires a configuration that"
+echo "hasn't published by then."
