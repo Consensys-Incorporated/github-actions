@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# A fake npm for the workstation scripts' tests. Its state is in the directory
+# above this one:
+#   registry.json: {"<name>": {"<version>": {"description", "stub",
+#     "deprecated"}}}. {"!error": {}} makes `view` fail with E500.
+#   restricted: package names, one per line, visible only when logged in.
+#   staged.json: the staged versions, as `npm stage list --json` prints them.
+#   log: what it publishes, stages and deprecates, one line each.
+# Logged in means SHIM_LOGGED_IN is set. SHIM_NPM_VERSION is the version it
+# reports (default 11.20.0). SHIM_FAIL_VIEW names a spec whose `view` fails
+# with E500. SHIM_FAIL_STAGE and SHIM_FAIL_DEPRECATE name a
+# package whose stage or deprecation fails.
+#
+# Every command fails unless it runs in a directory with its own package.json
+# and no .npmrc (npm would otherwise load an .npmrc from a parent directory),
+# and unless its options include `--registry https://registry.npmjs.org` and,
+# for a scoped package, `--@<scope>:registry=https://registry.npmjs.org`
+# (except `stage list`, which takes only --registry).
+#   --version
+#   whoami [options]: prints "tester".
+#   view [options] -- <spec> versions|description|stub|deprecated: as npm,
+#     E404 if no match.
+#   stage list [options] --json
+#   stage publish [options]: stages the package in the current directory;
+#     adds the registry's 0.0.0-stage stub if the package is new.
+#   deprecate [options] -- <name>@<version>[ || <version>...] <message>
+
+state="$(cd "$(dirname "$0")/.." && pwd)"
+registry="$state/registry.json"
+
+if [[ "$1" == "--version" ]]; then
+  echo "${SHIM_NPM_VERSION:-11.20.0}"
+  exit 0
+fi
+if [[ ! -f package.json || -e .npmrc ]]; then
+  echo "npm shim: $1 run in $PWD, which has no package.json of its own" >&2
+  exit 1
+fi
+command="$1"
+shift
+if [[ "$command" == "stage" ]]; then
+  command="stage $1"
+  shift
+fi
+options=()
+while (($# > 0)) && [[ "$1" != "--" ]]; do
+  options+=("$1")
+  shift
+done
+case "$command" in
+  view | deprecate) spec="$2" ;;
+  "stage publish") spec="$(jq -r .name package.json)" ;;
+  *) spec="" ;;
+esac
+if [[ "$spec" == ?*@* ]]; then name="${spec%@*}"; else name="$spec"; fi
+
+if [[ " ${options[*]} " != *" --registry https://registry.npmjs.org "* ]]; then
+  echo "npm shim: $command without --registry https://registry.npmjs.org" >&2
+  exit 1
+fi
+if [[ "$command" == "stage list" ]]; then
+  if [[ " ${options[*]} " == *":registry="* ]]; then
+    echo "npm shim: stage list with a scope's registry" >&2
+    exit 1
+  fi
+elif [[ "$name" == @*/* && " ${options[*]} " != *" --${name%%/*}:registry=https://registry.npmjs.org "* ]]; then
+  echo "npm shim: $command without --${name%%/*}:registry=https://registry.npmjs.org" >&2
+  exit 1
+fi
+if [[ "$command" != "view" && -z "${SHIM_LOGGED_IN:-}" ]]; then
+  echo '{"error": {"code": "ENEEDAUTH"}}'
+  exit 1
+fi
+
+update() {
+  jq "$@" "$registry" >"$registry.new" && mv "$registry.new" "$registry"
+}
+
+case "$command" in
+  --version) ;;
+  whoami)
+    echo tester
+    ;;
+  view)
+    field="$3"
+    if jq -e 'has("!error")' "$registry" >/dev/null || [[ "$spec" == "${SHIM_FAIL_VIEW:-}" ]]; then
+      echo '{"error": {"code": "E500"}}'
+      echo "npm error code E500" >&2
+      exit 1
+    fi
+    if [[ -z "${SHIM_LOGGED_IN:-}" ]] && grep -qxF -- "$name" "$state/restricted"; then
+      versions=null
+    else
+      versions="$(jq --arg name "$name" '.[$name]' "$registry")"
+    fi
+    if [[ "$spec" != "$name" ]]; then
+      versions="$(jq --arg v "${spec##*@}" 'if . and has($v) then {($v): .[$v]} else null end' <<<"$versions")"
+    fi
+    if [[ "$versions" == "null" ]]; then
+      echo '{"error": {"code": "E404"}}'
+      exit 1
+    fi
+    case "$field" in
+      versions) jq 'keys_unsorted' <<<"$versions" ;;
+      description | stub | deprecated) jq --arg field "$field" '[.[]][-1][$field]' <<<"$versions" ;;
+      *)
+        echo "npm shim: unexpected field $field" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  "stage list")
+    if [[ " ${options[*]} " != *" --json "* ]]; then
+      echo "npm shim: stage list without --json" >&2
+      exit 1
+    fi
+    cat "$state/staged.json"
+    ;;
+  "stage publish")
+    if [[ "$name" == "${SHIM_FAIL_STAGE:-}" ]]; then
+      echo "npm shim: staging $name fails" >&2
+      exit 1
+    fi
+    version="$(jq -r .version package.json)"
+    update --arg name "$name" '.[$name] //= {"0.0.0-stage": {stub: true,
+      description: "Temporary package placeholder for staged publishing"}}'
+    jq --arg name "$name" --arg version "$version" \
+      '. + [{packageName: $name, version: $version, status: "staged"}]' \
+      "$state/staged.json" >"$state/staged.json.new" && mv "$state/staged.json.new" "$state/staged.json"
+    echo "stage publish ${options[*]} $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
+    ;;
+  deprecate)
+    if [[ "$name" == "${SHIM_FAIL_DEPRECATE:-}" ]]; then
+      echo "npm shim: deprecating $name fails" >&2
+      exit 1
+    fi
+    range="${spec##*@}"
+    update --arg name "$name" --arg range "$range" --arg message "$3" '
+      ($range | split(" || ")) as $versions
+      | .[$name] |= with_entries(if (.key | IN($versions[])) then .value.deprecated = $message else . end)'
+    echo "deprecate $spec" >>"$state/log"
+    ;;
+  *)
+    echo "npm shim: unexpected command $command" >&2
+    exit 1
+    ;;
+esac
