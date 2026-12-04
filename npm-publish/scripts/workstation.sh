@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by the scripts that run on a workstation, logged in to npm:
-# publish-placeholder.sh and deprecate-placeholder.sh. Not for CI.
+# publish-placeholder.sh, deprecate-placeholder.sh and
+# configure-trusted-publisher.sh. Not for CI.
 #
 # Unlike the action's npm-view.sh, these run npm with the user's environment
 # and configuration: their login, and any proxy or version manager they need.
@@ -30,12 +31,28 @@ usage() {
   awk 'NR < 4 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$1"
 }
 
-# Usage: setup
+# Usage: version_at_least <version> <minimum>
+version_at_least() {
+  local IFS=. i
+  local -a have want
+  read -r -a have <<<"${1%%[-+]*}"
+  read -r -a want <<<"$2"
+  for i in 0 1 2; do
+    if ((10#${have[i]:-0} > 10#${want[i]:-0})); then
+      return 0
+    fi
+    if ((10#${have[i]:-0} < 10#${want[i]:-0})); then
+      return 1
+    fi
+  done
+}
+
+# Usage: setup [<minimum npm version>]
 # Checks for jq and npm, creates the temporary directory `work` (removed on
-# exit), and sets `user` to the npm user that is logged in. Exits if nobody
-# is logged in.
+# exit), and sets `user` to the npm user that is logged in. Exits if npm is
+# older than <minimum npm version>, or nobody is logged in.
 setup() {
-  local tool
+  local tool npm_version
   for tool in jq npm; do
     if ! command -v "$tool" >/dev/null; then
       echo "error: $tool is required." >&2
@@ -50,6 +67,19 @@ setup() {
   # npm doesn't look further up, for example in /tmp, where anyone could put a
   # package.json and an .npmrc that sets a proxy and reads the npm token.
   echo '{}' >"$work/package.json"
+
+  if [[ -n "${1:-}" ]]; then
+    npm_version="$(cd "$work" && npm --version)"
+    if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+      # shellcheck disable=SC2016 # Literal backticks in the message.
+      printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
+      exit 1
+    fi
+    if ! version_at_least "$npm_version" "$1"; then
+      echo "error: npm $1 or later is required; found $npm_version." >&2
+      exit 1
+    fi
+  fi
 
   registry_options ""
   if ! user="$(cd "$work" && npm whoami "${options[@]}")"; then
