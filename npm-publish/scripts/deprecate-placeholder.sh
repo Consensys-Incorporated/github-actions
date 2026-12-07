@@ -14,13 +14,13 @@
 # For each directory, reads `name` from its package.json, and fails before
 # deprecating anything if the package is private, has an invalid name, sets
 # `publishConfig.access` to "restricted", has a 0.0.0 on npm that isn't a
-# placeholder, or has versions on npm but no 0.0.0. A package whose 0.0.0
-# isn't on npm yet (a new version can take a few minutes to appear) is
-# listed, and the others go on. A package whose placeholder is already deprecated with the
+# placeholder, or has versions on npm but no 0.0.0. A package whose 0.0.0 isn't
+# on npm yet (a new version can take a few minutes to appear) is listed, and the
+# others go on. A package whose placeholder is already deprecated with the
 # placeholder message is skipped. After confirmation, deprecates the rest. A
-# package that fails doesn't stop the others. If any package failed or wasn't
-# on npm yet, the script lists them at the end and exits with an error;
-# running it again later with the same arguments finishes the job.
+# package that fails doesn't stop the others. If any package failed or wasn't on
+# npm yet, the script lists them at the end and exits with an error; running it
+# again later with the same arguments finishes the job.
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ if (($# == 0)) || [[ "$1" == "-h" || "$1" == "--help" ]]; then
   exit $(($# == 0))
 fi
 
-setup ""
+setup
 
 names=()
 # For each package: "deprecate", "deprecated" (already) or "not on npm".

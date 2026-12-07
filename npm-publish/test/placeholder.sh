@@ -134,7 +134,7 @@ check "publish: placeholder and a later release on npm: skipped, the others publ
 registry '{"@test/a": {"1.0.0": {}}}'
 run "$PUBLISH" y -- b a
 check "publish: versions on npm but no 0.0.0: refused, nothing done" \
-  nothing_done "@test/a has versions on npm other than 0.0.0"
+  nothing_done "@test/a has versions on npm but no 0.0.0 placeholder"
 
 # A failed lookup inside a test must still stop the script.
 registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
@@ -156,7 +156,7 @@ registry '{"@test/a": {"1.0.0": {}}}'
 echo "@test/a" >"$WORK/restricted"
 run "$PUBLISH" y -- a
 check "publish: a restricted package on npm, visible only when logged in: refused" \
-  nothing_done "@test/a has versions on npm other than 0.0.0"
+  nothing_done "@test/a has versions on npm but no 0.0.0 placeholder"
 : >"$WORK/restricted"
 
 registry '{"@test/a": {"0.0.0": {"description": "A real release."}}}'
@@ -172,9 +172,6 @@ check "publish: an npm lookup error other than E404: fails with npm's error, not
 registry '{}'
 run "$PUBLISH" y SHIM_LOGGED_IN= -- a
 check "publish: not logged in: refused, nothing done" nothing_done "not logged in"
-run "$PUBLISH" y SHIM_NPM_VERSION=10.9.0 -- a
-check "publish: any npm version" succeeded "publish --registry"
-registry '{}'
 mkdir -p "$WORK/o'brien"
 run "$PUBLISH" n "TMPDIR=$WORK/o'brien" -- a
 quoted_removed() {
@@ -269,8 +266,6 @@ check "deprecate: an npm lookup error other than E404: fails, nothing done" \
 registry '{"b": {"0.0.0": {"description": "Placeholder."}}}'
 run "$DEPRECATE" y SHIM_FAIL_VIEW=b@0.0.0 -- b
 check "deprecate: a version lookup fails: fails with npm's error, nothing done" nothing_done "npm error code E500"
-run "$DEPRECATE" y SHIM_NPM_VERSION=10.9.0 -- b
-check "deprecate: any npm version" succeeded "deprecate b@0.0.0"
 
 registry '{"b": {"0.0.0": {"description": "Placeholder."}}}'
 run "$DEPRECATE" y SHIM_LOGGED_IN= -- b

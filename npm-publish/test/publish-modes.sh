@@ -20,11 +20,11 @@ mkdir -p "$SHIMS"
 
 # npm: `npm view [options] -- <name>@<version> version` and
 # `npm view [options] -- <name> versions` print a version, or an array of one,
-# iff <spec> is a line of $WORK/published (`versions` prints only the
-# registry's ["0.0.0-stage"] stub for a "<name> stub" line) (found next to the shim: npm view
+# iff <spec> is a line of $WORK/published (found next to the shim: npm view
 # runs with an empty environment), fail with E500 if the file has a "!error"
 # line, print nothing and exit 0 (as older npm versions do for no match) if it
-# has a "!empty" line, and fail with E404 otherwise. A bare name looked up with `version` fails:
+# has a "!empty" line, and fail with E404 otherwise. For a "<name> stub" line,
+# `versions` prints only the registry's ["0.0.0-stage"] stub. A bare name looked up with `version` fails:
 # that is only the version `latest` points to, not whether any version exists.
 # Fails, too, if <spec> doesn't follow `--`, or if the options
 # don't include `--registry https://registry.npmjs.org` and, for a scoped

@@ -38,7 +38,7 @@ if (($# == 0)) || [[ "$1" == "-h" || "$1" == "--help" ]]; then
   exit $(($# == 0))
 fi
 
-setup ""
+setup
 
 names=()
 # For each package: "publish" or "on npm".
@@ -57,7 +57,7 @@ for dir in "$@"; do
   elif [[ -z "$live" ]]; then
     action=publish
   else
-    echo "error: $name has versions on npm other than $version. It doesn't need a placeholder." >&2
+    echo "error: $name has versions on npm but no $version placeholder. It doesn't need one." >&2
     exit 1
   fi
 
