@@ -20,7 +20,7 @@
 # fails before configuring anything if the package is private, has an invalid
 # name, sets `publishConfig.access` to "restricted", isn't on npm yet (publish
 # its placeholder first), or has a repository that isn't on GitHub, or if the
-# packages' repositories differ, ignoring case. Warns if <file> isn't in the
+# packages' repositories differ, case included. Warns if <file> isn't in the
 # repository's .github/workflows. A package whose configuration already
 # matches, stage-only, is skipped; npm doesn't say whether one has expired. A
 # package with a configuration that differs is listed and left alone: npm
@@ -129,8 +129,9 @@ for dir in "${dirs[@]}"; do
   fi
   if [[ -z "$repository" ]]; then
     repository="$repo"
-  # GitHub names are case-insensitive.
-  elif [[ "$(tr '[:upper:]' '[:lower:]' <<<"$repo")" != "$(tr '[:upper:]' '[:lower:]' <<<"$repository")" ]]; then
+  # Compared exactly, case included: npm doesn't document comparing the
+  # repository, or repository.url for provenance, ignoring case.
+  elif [[ "$repo" != "$repository" ]]; then
     echo "error: $name's repository is $repo, but ${names[0]}'s is $repository." >&2
     exit 1
   fi
@@ -151,7 +152,7 @@ for dir in "${dirs[@]}"; do
   if [[ "$configs" == "[]" ]]; then
     action=create
   elif jq --exit-status --arg repo "$repository" --arg file "$workflow" --arg env "$environment" '
-    any(.[]; .type == "github" and (.repository | ascii_downcase) == ($repo | ascii_downcase)
+    any(.[]; .type == "github" and .repository == $repo
       and .file == $file and .environment == $env
       and .permissions == ["createStagedPackage"])' <<<"$configs" >/dev/null; then
     action=configured

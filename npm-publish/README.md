@@ -198,9 +198,10 @@ path/to/github-actions/npm-publish/scripts/configure-trusted-publisher.sh \
 ```
 
 The script takes one or more package directories, the calling workflow's file name and the publish
-job's environment. It reads the repository from each package's `repository.url`, and fails before
-configuring anything if one isn't on GitHub, if the packages' repositories differ (ignoring case),
-or if a package isn't on npm yet. It warns if the workflow isn't in the repository's
+job's environment, which it requires: configure a publish job without an environment by hand. It
+reads the repository from each package's `repository.url`, and fails before configuring anything if
+one isn't on GitHub, if the packages' repositories differ (case included), or if a package isn't on
+npm yet. It warns if the workflow isn't in the repository's
 `.github/workflows`. It skips a package whose configuration already matches and allows only staged
 publishing, and lists one whose configuration differs, with its id, without changing it: npm allows
 one configuration per package, so revoke that one first with `npm trust revoke <package> --id=<id>`.

@@ -114,11 +114,14 @@ check "matching configurations: skipped, without asking" not_asked
 check "matching configurations: notes that an expired one can't be told apart" \
   grep -qF "can't tell an expired one" <<<"$LOG"
 
-# The repository's case doesn't matter.
+# Repositories are compared exactly, case included.
 jq '.["@test/a"][0].repository = "O/R"' "$WORK/trust.json" >"$WORK/trust.json.new"
 mv "$WORK/trust.json.new" "$WORK/trust.json"
 run y -- "${ARGS[@]}" a
-check "a configuration whose repository differs only in case: matches" not_asked
+case_differs() {
+  ((STATUS != 0)) && [[ ! -s "$WORK/log" ]] && grep -qF "O/R" <<<"$LOG" && grep -qF "npm trust revoke" <<<"$LOG"
+}
+check "a configuration whose repository differs only in case: differs" case_differs
 
 # A configuration that differs is listed and left alone; the others go on.
 jq -n '{"@test/a": [{id: "1", type: "github", repository: "o/r", file: "other.yml",
@@ -190,12 +193,12 @@ for url in "./packages" "../x" "https://gitlab.com/o/r" "https://github.com/o/r/
   check "repository $url: refused" nothing_done "has no GitHub repository"
 done
 
-# Repositories that differ only in case are the same.
+# Repositories that differ only in case are refused.
 echo '{"name": "b", "repository": "github:O/R"}' >"$REPO/b/package.json"
 echo '{}' >"$WORK/trust.json"
 run y -- "${ARGS[@]}" a b
-check "repositories that differ only in case: the same" \
-  log_is "$(printf '%s\n' "trust github @test/a o/r release.yml npm-publish" "sleep 2" "trust github b o/r release.yml npm-publish")"
+check "repositories that differ only in case: refused, nothing done" \
+  nothing_done "b's repository is O/R, but @test/a's is o/r"
 echo '{"name": "b", "repository": "github:o/r"}' >"$REPO/b/package.json"
 
 # A failed lookup isn't reported as "not on npm".
