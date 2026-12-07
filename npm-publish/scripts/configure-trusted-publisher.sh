@@ -195,7 +195,7 @@ fi
 # any.
 report_differs() {
   local i found=0 unstaged=0
-  # A configuration that matches except that it also allows publishing without
+  # A configuration that matches except that it allows publishing without
   # staging.
   # shellcheck disable=SC2016 # A jq program.
   local def='def unstaged: .type == "github" and .repository == $repo and .file == $file
