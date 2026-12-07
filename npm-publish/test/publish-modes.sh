@@ -23,7 +23,8 @@ mkdir -p "$SHIMS"
 # iff <spec> is a line of $WORK/published (found next to the shim: npm view
 # runs with an empty environment), fail with E500 if the file has a "!error"
 # line, print nothing and exit 0 (as older npm versions do for no match) if it
-# has a "!empty" line, and fail with E404 otherwise. A bare name looked up with `version` fails:
+# has a "!empty" line, and fail with E404 otherwise. For a "<name> stub" line,
+# `versions` prints only the registry's ["0.0.0-stage"] stub. A bare name looked up with `version` fails:
 # that is only the version `latest` points to, not whether any version exists.
 # Fails, too, if <spec> doesn't follow `--`, or if the options
 # don't include `--registry https://registry.npmjs.org` and, for a scoped
@@ -81,6 +82,10 @@ if [[ "$1" == "view" ]]; then
   fi
   if grep -qxF -- "$2" "$published"; then
     if [[ "$3" == "versions" ]]; then echo '["1.0.0"]'; else echo '"1.0.0"'; fi
+    exit 0
+  fi
+  if grep -qxF -- "$2 stub" "$published"; then
+    echo '["0.0.0-stage"]'
     exit 0
   fi
   if grep -qxF -- '!empty' "$published"; then
@@ -374,6 +379,10 @@ printf '%s\n' "@test/npm-publish-modes" '!empty' >"$WORK/published"
 run_main
 check "npm view with no output for the version: packed" \
   bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
+echo "@test/npm-publish-modes stub" >"$WORK/published"
+run_main DRY_RUN=true
+check "only the registry's 0.0.0-stage stub on npm: never published" \
+  failed_with "@test/npm-publish-modes has never been published"
 echo '!empty' >"$WORK/published"
 run_main
 check "npm view with no output for the package: never published" \

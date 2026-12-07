@@ -3,9 +3,11 @@
 #
 # Usage: never-published.sh <name>
 #
-# Prints <name> if npm has no version of it at all. Fails if npm can't be
-# reached, rather than reporting the package as never published. <name> must
-# already be validated (needs-publish.sh does).
+# Prints <name> if npm has no version of it at all, not counting 0.0.0-stage:
+# the registry may create that stub for a new package before its first
+# version is visible. Fails if npm can't be reached, rather than reporting
+# the package as never published. <name> must already be validated
+# (needs-publish.sh does).
 
 set -euo pipefail
 
@@ -17,6 +19,6 @@ fi
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 published="$("$script_path/npm-view.sh" "$1" versions)"
-if [[ -z "$published" ]]; then
+if [[ -z "$(grep -vxF 0.0.0-stage <<<"$published" || true)" ]]; then
   echo "$1"
 fi

@@ -133,24 +133,41 @@ includes a package:
 
    The script takes one or more package directories. It reads each package's `name`,
    `description`, `license` and `repository`, and fails before publishing anything if a package
-   is private, sets `publishConfig.access` to `"restricted"`, has a version on npm other than
-   `0.0.0`, or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so
-   that a restricted package the user can read isn't taken for a new one. After confirmation, it
-   publishes `<name>@0.0.0` with `--access public`, containing only `package.json` and a
-   `README.md` that says it's a placeholder, and deprecates that version. A package whose only
-   version on npm is a placeholder `0.0.0` is only deprecated, so if a run stops partway (for
-   example, when a one-time password times out), running it again with the same arguments
-   finishes the job. A package that fails doesn't stop the others; the script lists the failures
-   at the end. It builds and publishes the placeholder in a new temporary directory, with a
-   `package.json` of its own, so nothing from the repository runs, and no `.npmrc` applies other
-   than the user's and the global one. Unlike the action's lookups, the script's run with the
-   user's environment, so a proxy or a version manager's `npm` works as it does for `npm login`.
+   is private, sets `publishConfig.access` to `"restricted"`, has versions on npm but no `0.0.0`,
+   or has a `0.0.0` that isn't a placeholder. It looks packages up on npm logged in, so that a
+   restricted package the user can read isn't taken for a new one. It skips a package whose
+   `0.0.0` is already on npm, so running it again with the same arguments finishes a run that
+   stopped partway. After confirmation, it publishes `<name>@0.0.0` with `--access public`,
+   containing only `package.json` and a `README.md` that says it's a placeholder. npm asks for
+   two-factor authentication for each package if the account requires it for writes. A package
+   that fails doesn't stop the others; the script lists the failures at the end. It builds the
+   placeholder in a new temporary directory, with a `package.json` of its own, so nothing from the
+   repository runs, and no `.npmrc` applies other than the user's and the global one. Unlike the
+   action's lookups, the script's run with the user's environment, so a proxy or a version
+   manager's `npm` works as it does for `npm login`.
+
+   A new `0.0.0` can take a few minutes to appear on npm, and npm refuses to publish it again in
+   the meantime: if a rerun fails that way, wait and run it again. The registry may also create a
+   new package with a `0.0.0-stage` version marked as a stub, which stays. Neither the scripts nor
+   the action count any `0.0.0-stage` as a version: until the placeholder is visible, the action
+   fails a release of that package as never published.
 
    A package that was unpublished from npm reads as never published. npm refuses to publish a
    version that was ever published, so the placeholder fails if that package once had `0.0.0`.
-2. Within 2 days of the release, configure the package's trusted publisher (see
+2. Deprecate the placeholders, with the same arguments:
+
+   ```sh
+   path/to/github-actions/npm-publish/scripts/deprecate-placeholder.sh packages/new-package
+   ```
+
+   It deprecates each package's `0.0.0`, and its `0.0.0-stage` stub if there is one, in one write
+   per package, so npm asks for two-factor authentication once per package. It skips a package
+   whose placeholder is already deprecated, and lists a package whose `0.0.0` isn't on npm yet
+   without stopping the others. If any package is listed, or fails, it exits with an error;
+   running it again later finishes the job. It refuses a `0.0.0` that isn't a placeholder.
+3. Within 2 days of the release, configure the package's trusted publisher (see
    [Trusted publishers](#trusted-publishers)).
-3. Release as usual. The action publishes the release version with OIDC, with the `npm-tag`
+4. Release as usual. The action publishes the release version with OIDC, with the `npm-tag`
    dist-tag. Until a version is published as `latest`, `latest` is the placeholder.
 
 The action never publishes `0.0.0`, so the placeholder can't collide with a release. If a release
