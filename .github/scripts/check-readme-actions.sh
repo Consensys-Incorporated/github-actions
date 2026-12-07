@@ -5,7 +5,8 @@
 # Fails unless the root README.md's "## Actions" section lists every action in
 # the repository, and nothing else, each once. An action is a directory with a
 # tracked action.yml or action.yaml, outside .github. Every bullet in the
-# section must be an entry of the form: - [`<directory>`](<link>)...
+# section must be an entry of the form: - [`<directory>`](<link>)..., where
+# <link> is <directory>, <directory>/action.yml or <directory>/action.yaml.
 # Errors are printed as GitHub annotations. Run it from anywhere in the
 # repository.
 
@@ -23,9 +24,9 @@ actions="$(
 )"
 
 # One line per bullet in the section, with fields separated by US (\037):
-# <line number>, <entry name, or empty if the bullet isn't an entry>, <bullet>.
-# A tab wouldn't do: `read` merges adjacent tabs, losing an empty name. A
-# heading of level 1 or 2 ends the section.
+# <line number>, <entry name, or empty if the bullet isn't an entry>, <link>,
+# <bullet>. A tab wouldn't do: `read` merges adjacent tabs, losing an empty
+# field. A heading of level 1 or 2 ends the section.
 # shellcheck disable=SC2016 # The backquotes in the awk program are literal.
 bullets="$(
   awk -v section="$section" '
@@ -33,8 +34,14 @@ bullets="$(
     /^##? / { in_section = ($0 == section); if (in_section) found = 1; next }
     in_section && /^[[:space:]]*[-*+][[:space:]]/ {
       name = ""
-      if (match($0, /^- \[`[^`]+`\]\(/)) name = substr($0, 5, RLENGTH - 7)
-      printf "%d\037%s\037%s\n", NR, name, $0
+      link = ""
+      if (match($0, /^- \[`[^`]+`\]\([^)]*\)/)) {
+        entry = substr($0, 1, RLENGTH)
+        name_end = index(entry, "`](")
+        name = substr(entry, 5, name_end - 5)
+        link = substr(entry, name_end + 3, RLENGTH - name_end - 3)
+      }
+      printf "%d\037%s\037%s\037%s\n", NR, name, link, $0
     }
     END { if (!found) exit 3 }
   ' "$readme"
@@ -50,11 +57,16 @@ error() {
 }
 
 declare -A listed=()
-while IFS=$'\037' read -r line name bullet; do
+while IFS=$'\037' read -r line name link bullet; do
   [[ -n "$line" ]] || continue
   if [[ -z "$name" ]]; then
     error "$line" "Not an entry; write it as - [\`<directory>\`](<link>): $bullet"
-  elif [[ -n "${listed[$name]:-}" ]]; then
+    continue
+  fi
+  if [[ "$link" != "$name" && "$link" != "$name/action.yml" && "$link" != "$name/action.yaml" ]]; then
+    error "$line" "$name links to $link; link it to $name, $name/action.yml or $name/action.yaml."
+  fi
+  if [[ -n "${listed[$name]:-}" ]]; then
     error "$line" "$name is already listed, on line ${listed[$name]}."
   else
     listed[$name]=$line
