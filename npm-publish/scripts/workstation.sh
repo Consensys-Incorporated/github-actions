@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by the scripts that run on a workstation, logged in to npm:
-# publish-placeholder.sh and deprecate-placeholder.sh. Not for CI.
+# publish-placeholder.sh, deprecate-placeholder.sh and
+# configure-trusted-publisher.sh. Not for CI.
 #
 # Unlike the action's npm-view.sh, these run npm with the user's environment
 # and configuration: their login, and any proxy or version manager they need.
@@ -30,6 +31,22 @@ usage() {
   awk 'NR < 4 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$1"
 }
 
+# Usage: version_at_least <version> <minimum>
+version_at_least() {
+  local IFS=. i
+  local -a have want
+  read -r -a have <<<"${1%%[-+]*}"
+  read -r -a want <<<"$2"
+  for i in 0 1 2; do
+    if ((10#${have[i]:-0} > 10#${want[i]:-0})); then
+      return 0
+    fi
+    if ((10#${have[i]:-0} < 10#${want[i]:-0})); then
+      return 1
+    fi
+  done
+}
+
 # Usage: setup
 # Checks for jq and npm, creates the temporary directory `work` (removed on
 # exit), and sets `user` to the npm user that is logged in. Exits if nobody
@@ -54,6 +71,22 @@ setup() {
   registry_options ""
   if ! user="$(cd "$work" && npm whoami "${options[@]}")"; then
     echo "error: not logged in to $registry. Run \`npm login\` first." >&2
+    exit 1
+  fi
+}
+
+# Usage: require_npm <minimum version>
+# Exits unless npm is <minimum version> or later. Call it after setup.
+require_npm() {
+  local npm_version
+  npm_version="$(cd "$work" && npm --version)"
+  if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+    # shellcheck disable=SC2016 # Literal backticks in the message.
+    printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
+    exit 1
+  fi
+  if ! version_at_least "$npm_version" "$1"; then
+    echo "error: npm $1 or later is required; found $npm_version." >&2
     exit 1
   fi
 }
@@ -160,11 +193,11 @@ read_package() {
     echo "error: $name ($manifest) is private." >&2
     exit 1
   fi
-  # The placeholder is published with --access public, a package's access
-  # applies to all its versions, and the action publishes only public
-  # packages.
+  # The action publishes only public packages, and the placeholder is
+  # published with --access public, which applies to all of a package's
+  # versions.
   if [[ "$(jq '.publishConfig.access? == "restricted"' "$manifest")" == "true" ]]; then
-    echo "error: $name ($manifest) is restricted. The placeholder would make it public." >&2
+    echo "error: $name ($manifest) is restricted. The action publishes only public packages." >&2
     exit 1
   fi
   # shellcheck disable=SC2154 # `names` is the caller's.

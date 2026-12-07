@@ -275,8 +275,8 @@ all_deprecated() {
   deprecated @test/a 0.0.0 && deprecated @test/a 0.0.0-stage && deprecated b 0.0.0
 }
 check "deprecate: with the placeholder message" all_deprecated
-check "deprecate: links each package's trusted publisher settings" \
-  grep -qF 'https://www.npmjs.com/package/@test/a/access' <<<"$LOG"
+check "deprecate: points to configure-trusted-publisher.sh" \
+  grep -qF 'configure-trusted-publisher.sh' <<<"$LOG"
 
 run "$DEPRECATE" y -- a b
 check "deprecate: already deprecated: skipped, without asking" not_asked
