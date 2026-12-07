@@ -24,11 +24,13 @@
 # repository's .github/workflows. A package whose configuration already
 # matches, stage-only, is skipped; npm doesn't say whether one has expired. A
 # package with a configuration that differs is listed and left alone: npm
-# allows one per package, so revoke it first. After confirmation,
-# creates the rest, 2 seconds apart, as npm recommends. A package that fails
-# doesn't stop the others. If any package failed or differs, the script lists
-# them at the end and exits with an error; running it again with the same
-# arguments finishes the job.
+# allows one per package, so revoke it first. That includes one that matches
+# but also allows publishing without staging, which would let the workflow
+# skip the approval on npm; the list marks it. After confirmation, creates the
+# rest, 2 seconds apart, as npm recommends. A package that fails doesn't stop
+# the others. If any package failed or differs, the script lists them at the
+# end and exits with an error; running it again with the same arguments
+# finishes the job.
 
 set -euo pipefail
 
@@ -192,7 +194,13 @@ fi
 # Lists the packages whose configuration differs, and returns 1 if there are
 # any.
 report_differs() {
-  local i found=0
+  local i found=0 unstaged=0
+  # A configuration that matches except that it also allows publishing without
+  # staging.
+  # shellcheck disable=SC2016 # A jq program.
+  local def='def unstaged: .type == "github" and .repository == $repo and .file == $file
+    and .environment == $env and any(.permissions[]?; . != "createStagedPackage");'
+  local -a args=(--arg repo "$repository" --arg file "$workflow" --arg env "$environment")
   for i in "${!names[@]}"; do
     if [[ "${actions[i]}" != "differs" ]]; then
       continue
@@ -202,10 +210,19 @@ report_differs() {
       found=1
     fi
     echo "  ${names[i]}" >&2
-    jq --raw-output '.[] | "    \(.type) \(.repository // "") \(.file // "")" +
+    jq --raw-output "${args[@]}" "$def"'.[] | "    \(.type) \(.repository // "") \(.file // "")" +
       " environment: \(.environment // "none")" +
-      " permissions: \(.permissions // [] | join(", ")) (id \(.id))"' <<<"${existing[i]}" >&2
+      " permissions: \(.permissions // [] | join(", ")) (id \(.id))" +
+      if unstaged then " *" else "" end' <<<"${existing[i]}" >&2
+    if jq --exit-status "${args[@]}" "$def"'any(.[]; unstaged)' <<<"${existing[i]}" >/dev/null; then
+      unstaged=1
+    fi
   done
+  if ((unstaged == 1)); then
+    echo "* Matches, except that it also allows publishing without staging, so the workflow's OIDC" >&2
+    echo "  token could skip the approval on npm. Revoke it and run this script again to require" >&2
+    echo "  approval." >&2
+  fi
   if ((found == 1)); then
     echo "To replace one, run \`npm trust revoke <package> --id=<id>\`, then this script again." >&2
     return 1
