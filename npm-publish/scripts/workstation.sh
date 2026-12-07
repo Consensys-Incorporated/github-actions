@@ -47,12 +47,12 @@ version_at_least() {
   done
 }
 
-# Usage: setup [<minimum npm version>]
+# Usage: setup
 # Checks for jq and npm, creates the temporary directory `work` (removed on
-# exit), and sets `user` to the npm user that is logged in. Exits if npm is
-# older than <minimum npm version>, or nobody is logged in.
+# exit), and sets `user` to the npm user that is logged in. Exits if nobody
+# is logged in.
 setup() {
-  local tool npm_version
+  local tool
   for tool in jq npm; do
     if ! command -v "$tool" >/dev/null; then
       echo "error: $tool is required." >&2
@@ -68,22 +68,25 @@ setup() {
   # package.json and an .npmrc that sets a proxy and reads the npm token.
   echo '{}' >"$work/package.json"
 
-  if [[ -n "${1:-}" ]]; then
-    npm_version="$(cd "$work" && npm --version)"
-    if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
-      # shellcheck disable=SC2016 # Literal backticks in the message.
-      printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
-      exit 1
-    fi
-    if ! version_at_least "$npm_version" "$1"; then
-      echo "error: npm $1 or later is required; found $npm_version." >&2
-      exit 1
-    fi
-  fi
-
   registry_options ""
   if ! user="$(cd "$work" && npm whoami "${options[@]}")"; then
     echo "error: not logged in to $registry. Run \`npm login\` first." >&2
+    exit 1
+  fi
+}
+
+# Usage: require_npm <minimum version>
+# Exits unless npm is <minimum version> or later. Call it after setup.
+require_npm() {
+  local npm_version
+  npm_version="$(cd "$work" && npm --version)"
+  if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+    # shellcheck disable=SC2016 # Literal backticks in the message.
+    printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
+    exit 1
+  fi
+  if ! version_at_least "$npm_version" "$1"; then
+    echo "error: npm $1 or later is required; found $npm_version." >&2
     exit 1
   fi
 }

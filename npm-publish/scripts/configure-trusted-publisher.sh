@@ -80,7 +80,8 @@ if [[ "$environment" == -* || "$environment" =~ [[:space:]] ]]; then
   exit 1
 fi
 
-setup 11.15.0
+setup
+require_npm 11.15.0
 
 # Usage: github_repository <manifest>
 # Prints <owner>/<repo> from the `repository` of <manifest>, or nothing if it
