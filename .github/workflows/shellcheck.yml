@@ -39,13 +39,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION" >>"$GITHUB_PATH"
 
+      # [[:space:]] also matches the carriage return of a CRLF shebang. With no
+      # scripts, `xargs -r` runs nothing rather than a bare `shellcheck`, which
+      # would fail.
       - name: Run ShellCheck
         run: |
           shellcheck --version
           git ls-files -z | while IFS= read -r -d '' file; do
-            if [[ "$file" == *.sh ]] || head -n 1 -- "$file" | grep -qE '^#!.*[/ ](ba)?sh( |$)'; then
+            if [[ "$file" == *.sh ]] || head -n 1 -- "$file" | grep -qE '^#!.*[/ ](ba)?sh([[:space:]]|$)'; then
               printf '%s\0' "$file"
             fi
           done >"$RUNNER_TEMP/scripts"
           tr '\0' '\n' <"$RUNNER_TEMP/scripts"
-          xargs -0 shellcheck --external-sources <"$RUNNER_TEMP/scripts"
+          xargs -0 -r shellcheck --external-sources <"$RUNNER_TEMP/scripts"
