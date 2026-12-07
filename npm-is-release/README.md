@@ -58,7 +58,7 @@ jobs:
 3. If `before` is not in the repository (as after a multi-commit push), fetch it, passing
    `github-token` to that command only, and fail if the fetch fails. A shallow clone, such as the
    action's checkout, fetches only that commit (`--depth=1`); a full clone is not made shallow.
-   After a single-commit push, `before` is already checked out and nothing is fetched.
+   After a single-commit push, `before` is already in the clone and nothing is fetched.
 4. Read the root `package.json` version at `before` and at `HEAD` (the committed file, not the
    working tree), and fail if either is missing or not valid semver. If they are equal, not a
    release.

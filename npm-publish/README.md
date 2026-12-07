@@ -88,8 +88,8 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
 
 1. **Sanitize** (`scripts/sanitize.sh`), before any Yarn command:
    - ignore the repository's Yarn configuration, `yarnPath`, plugins, `YARN_*` variables and
-     `.corepack.env`, and delete `~/.yarnrc.yml`. The action's Yarn steps use a minimal generated
-     configuration (`enableScripts: false`, the npm registry only, no plugins);
+     `.corepack.env`, delete `~/.yarnrc.yml`, and use a minimal generated configuration for the
+     action's Yarn steps (`enableScripts: false`, the npm registry only, no plugins);
    - fail if a package's `publishConfig.registry` is not `https://registry.npmjs.org`, or if a
      workspace other than the root sets `packageManager` or `devEngines.packageManager`;
    - delete `prepublish`, `prepublishOnly`, `prepack` and `postpack` scripts from every
@@ -123,9 +123,10 @@ generated `.yarnrc-<random>.yml` from the checkout's parent directory.
 OIDC can publish only a package that is already on npm with its trusted publisher configured, so
 this action can't publish a package's first version. Before the release that first includes a
 package, run these scripts from a local clone of this repository on a workstation (not in CI),
-logged in to npm (`npm login`). Each takes one or more package directories, asks for
-confirmation, and can be rerun with the same arguments to finish a partial run. Run a script with
-`--help` for its exact checks.
+logged in to npm (`npm login`). They need `jq`, and run your own npm, with its login, proxy and
+configuration, but from a temporary directory, so a project `.npmrc` doesn't apply. Each takes one
+or more package directories, asks for confirmation, and can be rerun with the same arguments to
+finish a partial run. Run a script with `--help` for its exact checks.
 
 1. Publish an empty placeholder version, `0.0.0`, as a user who can publish new packages in the
    package's scope:
@@ -146,17 +147,18 @@ confirmation, and can be rerun with the same arguments to finish a partial run. 
    - An unpublished package reads as never published. npm refuses to republish any version that
      was ever published, so the placeholder fails if the package once had `0.0.0`.
 
-2. Deprecate the placeholders, with the same arguments, once they are on npm:
+2. Deprecate the placeholders, with the same arguments, once they are on npm, as a user who can
+   deprecate the packages:
 
    ```sh
    path/to/github-actions/npm-publish/scripts/deprecate-placeholder.sh packages/new-package
    ```
 
    This also deprecates any `0.0.0-stage` stub. npm asks for two-factor authentication once per
-   package. A package whose `0.0.0` isn't on npm yet is listed and the script exits with an error:
-   rerun it later.
+   package if the account requires it for writes. A package whose `0.0.0` isn't on npm yet is
+   listed and the script exits with an error: rerun it later.
 
-3. Within 2 days of the release, configure each package's trusted publisher with
+3. No more than 2 days before the release, configure each package's trusted publisher with
    `configure-trusted-publisher.sh` (see [Trusted publishers](#trusted-publishers)).
 4. Release as usual. The action publishes the release version with OIDC under the `npm-tag`
    dist-tag. Until a version is published as `latest`, `latest` is the placeholder.
@@ -170,15 +172,15 @@ logging in, so a restricted package reads as not on npm and fails the same way.
 
 Each package's trusted publisher is configured on npm as GitHub Actions with:
 
-- the repository's organization (or user) and name. Each package's `repository.url` must match the
-  repository exactly;
+- the repository's organization (or user) and name, which each package's `repository.url` must
+  match exactly;
 - the file name of the workflow that runs. When the publish job is in a reusable workflow
   (`workflow_call`), npm checks the **calling** workflow's file name, not the reusable one's, and
   both workflows must grant `id-token: write`;
 - the publish job's environment (for example `npm-publish`), if it has one.
 
-The action publishes with `npm stage publish`, which a trusted publisher always allows, so the
-trusted publisher's other allowed actions can stay off.
+The action publishes staged (`yarn npm publish --staged`), which a trusted publisher always
+allows, so the trusted publisher's other allowed actions can stay off.
 
 To configure it, run this from a workstation with npm 11.15.0 or later, logged in to npm
 (`npm login`) as a user who can change the packages' settings, with two-factor authentication

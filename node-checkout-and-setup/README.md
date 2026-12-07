@@ -62,7 +62,7 @@ jobs:
 
 ## Behavior
 
-1. Find the Node.js version, cache key and cache paths:
+1. Get `.nvmrc`, `yarn.lock` and `package.json`, to find the Node.js version and cache paths:
    - If the workspace is not a git repository (has no `.git`), download `.nvmrc`, `yarn.lock` and
      `package.json` from the requested ref, as needed and unless already in the workspace: from
      `raw.githubusercontent.com` for a public repository, otherwise with `gh api` and the job

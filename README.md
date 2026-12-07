@@ -33,11 +33,11 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`java-report-slowest-tests`](java-report-slowest-tests/action.yml): reports the slowest JUnit
   test classes in the job summary.
 - [`java-setup-gradle`](java-setup-gradle/action.yml): sets up a JDK and Gradle.
-- [`node-checkout-and-setup`](node-checkout-and-setup): checks out a Yarn 4 project, sets up
-  Node.js and Corepack, and installs dependencies, optionally caching `node_modules`.
+- [`node-checkout-and-setup`](node-checkout-and-setup): checks out a Yarn 4 project if needed,
+  sets up Node.js and Corepack, and installs dependencies, optionally caching `node_modules`.
 - [`npm-is-release`](npm-is-release): on a push, decides whether the pushed commit is a release.
-- [`npm-publish`](npm-publish): publishes the workspace packages whose version is not on npm yet,
-  with OIDC (trusted publishing).
+- [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
+  workspace packages whose version is not on npm yet.
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
   with notes from the changelog, and tags each released package in a monorepo.
 - [`renovatebot`](renovatebot): runs Renovate with a GitHub App.
@@ -70,8 +70,8 @@ Three actions release packages from a push, each in its own job, in this order:
    with `id-token: write`, typically in an environment such as `npm-publish`. Neither job installs
    or builds: build in another job and restore the output as an artifact.
 
-Only `IS_RELEASE` passes between them: the other two take no input from earlier jobs, and read
-the versions from the checked-out release commit.
+Only `IS_RELEASE` passes between these jobs. The other two read the versions from the checked-out
+release commit, and `npm-publish` also restores the build output from a build job.
 
 `npm-publish` cannot publish a package's first version. Before the first release of a new
 package, publish and deprecate a placeholder and configure its trusted publisher, as described in
