@@ -114,18 +114,22 @@ check "matching configurations: skipped, without asking" not_asked
 check "matching configurations: notes that an expired one can't be told apart" \
   grep -qF "can't tell an expired one" <<<"$LOG"
 
-# Repositories are compared exactly, case included.
-jq '.["@test/a"][0].repository = "O/R"' "$WORK/trust.json" >"$WORK/trust.json.new"
+# Repositories are compared exactly, case included. A configuration that
+# differs in more than its permissions isn't marked as publishing without
+# staging.
+jq '.["@test/a"][0] |= (.repository = "O/R" | .permissions = ["createPackage", "createStagedPackage"])' \
+  "$WORK/trust.json" >"$WORK/trust.json.new"
 mv "$WORK/trust.json.new" "$WORK/trust.json"
 run y -- "${ARGS[@]}" a
 case_differs() {
-  ((STATUS != 0)) && [[ ! -s "$WORK/log" ]] && grep -qF "O/R" <<<"$LOG" && grep -qF "npm trust revoke" <<<"$LOG"
+  ((STATUS != 0)) && [[ ! -s "$WORK/log" ]] && grep -qF "O/R" <<<"$LOG" && grep -qF "npm trust revoke" <<<"$LOG" &&
+    ! grep -qF "without staging" <<<"$LOG"
 }
 check "a configuration whose repository differs only in case: differs" case_differs
 
 # A configuration that differs is listed and left alone; the others go on.
 jq -n '{"@test/a": [{id: "1", type: "github", repository: "o/r", file: "other.yml",
-  environment: "npm-publish", permissions: ["createStagedPackage"]}],
+  environment: "npm-publish", permissions: ["createPackage"]}],
   c: [{id: "2", type: "github", repository: "o/r", file: "release.yml",
   environment: "npm-publish", permissions: ["createPackage"]}]}' >"$WORK/trust.json"
 run y -- "${ARGS[@]}" a b c
@@ -136,20 +140,23 @@ differs() {
     ! grep -qF "(id 1) *" <<<"$LOG" && grep -qF "npm trust revoke" <<<"$LOG"
 }
 check "configurations that differ (workflow, permissions): listed with their id, left alone" differs
-check "configurations that differ: explains publishing without staging once" \
-  [ "$(grep -cF "also allows publishing without staging" <<<"$LOG")" == 1 ]
 
 # A configuration that also allows publishing without staging isn't stage-only.
 cp "$WORK/trust.json" "$WORK/trust.json.saved"
 jq -n '{"@test/a": [{id: "3", type: "github", repository: "o/r", file: "release.yml",
-  environment: "npm-publish", permissions: ["createPackage", "createStagedPackage"]}]}' >"$WORK/trust.json"
-run y -- "${ARGS[@]}" a
+  environment: "npm-publish", permissions: ["createPackage", "createStagedPackage"]}],
+  c: [{id: "5", type: "github", repository: "o/r", file: "release.yml",
+  environment: "npm-publish", permissions: ["createPackage"]}]}' >"$WORK/trust.json"
+run y -- "${ARGS[@]}" a c
 also_direct() {
   ((STATUS != 0)) && grep -qF "permissions: createPackage, createStagedPackage (id 3) *" <<<"$LOG" &&
-    grep -qF "* Matches, except that it also allows publishing without staging, so the workflow's OIDC" <<<"$LOG" &&
+    grep -qF "permissions: createPackage (id 5) *" <<<"$LOG" &&
+    grep -qF "* Matches, except that it allows publishing without staging, so the workflow's OIDC" <<<"$LOG" &&
     grep -qF "token could skip the approval on npm. Revoke it and run this script again to require" <<<"$LOG"
 }
 check "a configuration that also allows direct publishing: differs" also_direct
+check "configurations that allow publishing without staging: explained once" \
+  [ "$(grep -cF "allows publishing without staging" <<<"$LOG")" == 1 ]
 mv "$WORK/trust.json.saved" "$WORK/trust.json"
 run y -- "${ARGS[@]}" a b c
 differs_only() {
@@ -159,13 +166,17 @@ check "only configurations that differ: nothing to do, fails" differs_only
 
 # A configuration that matches except for the environment differs.
 jq -n '{"@test/a": [{id: "4", type: "github", repository: "o/r", file: "release.yml",
-  environment: "production", permissions: ["createStagedPackage"]}]}' >"$WORK/trust.json"
-run y -- "${ARGS[@]}" a b
+  environment: "production", permissions: ["createStagedPackage"]}],
+  c: [{id: "6", type: "github", repository: "o/r", file: "release.yml",
+  environment: "production", permissions: ["createPackage", "createStagedPackage"]}]}' >"$WORK/trust.json"
+run y -- "${ARGS[@]}" a b c
 env_differs() {
   ((STATUS != 0)) && log_is "trust github b o/r release.yml npm-publish" &&
     grep -qF "  @test/a" <<<"$LOG" &&
     grep -qF "environment: production permissions: createStagedPackage (id 4)" <<<"$LOG" &&
-    jq -e '.["@test/a"] | length == 1 and .[0].id == "4"' "$WORK/trust.json" >/dev/null &&
+    grep -qF "environment: production permissions: createPackage, createStagedPackage (id 6)" <<<"$LOG" &&
+    jq -e '(.["@test/a"] | length == 1 and .[0].id == "4") and (.c | length == 1 and .[0].id == "6")' \
+      "$WORK/trust.json" >/dev/null &&
     ! grep -qF "without staging" <<<"$LOG" && grep -qF "npm trust revoke" <<<"$LOG"
 }
 check "a configuration whose environment differs: listed with its id, left alone" env_differs

@@ -25,8 +25,8 @@
 # matches, stage-only, is skipped; npm doesn't say whether one has expired. A
 # package with a configuration that differs is listed and left alone: npm
 # allows one per package, so revoke it first. That includes one that matches
-# but also allows publishing without staging, which would let the workflow
-# skip the approval on npm; the list marks it. After confirmation, creates the
+# but allows publishing without staging, which would let the workflow skip
+# the approval on npm; the list marks it. After confirmation, creates the
 # rest, 2 seconds apart, as npm recommends. A package that fails doesn't stop
 # the others. If any package failed or differs, the script lists them at the
 # end and exits with an error; running it again with the same arguments
@@ -219,7 +219,7 @@ report_differs() {
     fi
   done
   if ((unstaged == 1)); then
-    echo "* Matches, except that it also allows publishing without staging, so the workflow's OIDC" >&2
+    echo "* Matches, except that it allows publishing without staging, so the workflow's OIDC" >&2
     echo "  token could skip the approval on npm. Revoke it and run this script again to require" >&2
     echo "  approval." >&2
   fi
