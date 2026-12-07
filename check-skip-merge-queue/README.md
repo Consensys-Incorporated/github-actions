@@ -1,15 +1,15 @@
 # check-skip-merge-queue
 
-In a `merge_group` run, reports whether the pull request is first in the merge queue and its
-head commit already contains the merge group's base commit (`merge_group.base_sha`, the commit the
-group was built on). In that case the merge group's tree is the pull request head's tree, which the
-pull request's own `pull_request` run already tested, and the caller can skip its expensive jobs.
+In a `merge_group` run, reports whether the pull request is first in the merge queue and its head
+commit already contains the merge group's base commit (`merge_group.base_sha`). If so, the merge
+group's tree is the pull request head's tree, which the pull request's own `pull_request` run
+already tested, so the caller can skip its expensive jobs.
 
 Ported from `MetaMask/github-tools/.github/actions/check-skip-merge-queue` v1.
 
 ## Usage
 
-The action makes only API calls; it needs no checkout.
+The action only makes API calls and needs no checkout.
 
 ```yaml
 on:
