@@ -1,0 +1,26 @@
+# Repository-wide lint checks that aren't tied to one action.
+name: Lint
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  readme-actions:
+    name: README lists every action
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test the README check
+        run: .github/scripts/test/check-readme-actions.sh
+      - name: Check the root README's Actions list
+        run: .github/scripts/check-readme-actions.sh
