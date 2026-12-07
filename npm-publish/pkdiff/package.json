@@ -5,6 +5,8 @@
     "pkdiff": "2.0.1"
   },
   "overrides": {
-    "minimist@0.2.1": "0.2.4"
+    "minimist@0.2.1": "0.2.4",
+    "diff@4.0.1": "4.0.4",
+    "highlight.js@9.17.1": "10.7.3"
   }
 }
