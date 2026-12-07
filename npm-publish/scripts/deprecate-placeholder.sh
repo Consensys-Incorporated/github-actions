@@ -15,8 +15,9 @@
 # deprecating anything if the package is private, has an invalid name, sets
 # `publishConfig.access` to "restricted", has a 0.0.0 on npm that isn't a
 # placeholder, or has versions on npm but no 0.0.0. A package whose 0.0.0 isn't
-# on npm yet (a new version can take a few minutes to appear) is listed, and the
-# others go on. A package whose placeholder is already deprecated with the
+# on npm yet (a new version can take a few minutes to appear, and npm may list
+# it among the versions before it can look it up) is listed, and the others go
+# on. A package whose placeholder is already deprecated with the
 # placeholder message is skipped. After confirmation, deprecates the rest. A
 # package that fails doesn't stop the others. If any package failed or wasn't on
 # npm yet, the script lists them at the end and exits with an error; running it
@@ -43,12 +44,18 @@ for dir in "$@"; do
   read_package "$dir"
   read_versions "$name"
   range=""
+  placeholder=""
   if grep -qxF -- "$version" <<<"$live"; then
     read_placeholder "$name"
-    if [[ "$placeholder" != "true" ]]; then
-      echo "error: $name@$version on npm isn't a placeholder." >&2
-      exit 1
-    fi
+  fi
+  if [[ -z "$live" || "$placeholder" == "missing" ]]; then
+    # Not published, or not visible yet: npm may list a new 0.0.0 among the
+    # versions before it can look it up.
+    action="not on npm"
+  elif [[ "$placeholder" == "false" ]]; then
+    echo "error: $name@$version on npm isn't a placeholder." >&2
+    exit 1
+  elif [[ "$placeholder" == "true" ]]; then
     targets=("$version")
     if [[ "$stub" == "true" ]]; then
       targets=("$stub_version" "$version")
@@ -63,8 +70,6 @@ for dir in "$@"; do
     if [[ -z "$range" ]]; then
       action=deprecated
     fi
-  elif [[ -z "$live" ]]; then
-    action="not on npm"
   else
     echo "error: $name has versions on npm but no $version placeholder." >&2
     exit 1

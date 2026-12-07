@@ -8,8 +8,10 @@
 #   restricted: package names, one per line, visible only when logged in.
 #   log: what it publishes and deprecates, one line each.
 # Logged in means SHIM_LOGGED_IN is set. SHIM_FAIL_VIEW names a spec whose `view` fails
-# with E500. SHIM_FAIL_PUBLISH and SHIM_FAIL_DEPRECATE name a package whose
-# publish or deprecation fails.
+# with E500. SHIM_STALE_VIEW names a spec whose `view` returns E404 even if
+# it's there, as npm may for a version published moments ago, while the
+# package's versions list it. SHIM_FAIL_PUBLISH and SHIM_FAIL_DEPRECATE name a
+# package whose publish or deprecation fails.
 #
 # Every command fails unless it runs in a directory with its own package.json
 # and no .npmrc (npm would otherwise load an .npmrc from a parent directory),
@@ -74,7 +76,8 @@ case "$command" in
       echo "npm error code E500" >&2
       exit 1
     fi
-    if [[ -z "${SHIM_LOGGED_IN:-}" ]] && grep -qxF -- "$name" "$state/restricted"; then
+    if [[ "$spec" == "${SHIM_STALE_VIEW:-}" ]] ||
+      { [[ -z "${SHIM_LOGGED_IN:-}" ]] && grep -qxF -- "$name" "$state/restricted"; }; then
       versions=null
     else
       versions="$(jq --arg name "$name" '.[$name]' "$registry")"

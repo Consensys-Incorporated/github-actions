@@ -22,7 +22,10 @@
 # that isn't a placeholder. npm is asked logged in, so that a restricted
 # package the user can see isn't taken for a new one. A package whose 0.0.0 is
 # already on npm is skipped, so running the script again finishes a run that
-# stopped partway. After confirmation, publishes <name>@0.0.0 with
+# stopped partway. For a few minutes after a publish, npm may list a new 0.0.0
+# among the versions before it can look it up: such a package isn't published
+# again, but listed at the end, and the script exits with an error, to be run
+# again a few minutes later. After confirmation, publishes <name>@0.0.0 with
 # `--access public`, containing only package.json and README.md. A package
 # that fails doesn't stop the others; the script lists the failures at the
 # end and exits with an error. Nothing from the repository is run: the
@@ -41,7 +44,7 @@ fi
 setup
 
 names=()
-# For each package: "publish" or "on npm".
+# For each package: "publish", "on npm" or "not visible yet".
 actions=()
 for dir in "$@"; do
   read_package "$dir"
@@ -49,11 +52,16 @@ for dir in "$@"; do
   if grep -qxF -- "$version" <<<"$live"; then
     # Later releases don't matter: the placeholder is there.
     read_placeholder "$name"
-    if [[ "$placeholder" != "true" ]]; then
+    if [[ "$placeholder" == "missing" ]]; then
+      # Listed, but not found yet: most likely published moments ago. npm
+      # would refuse to publish it again.
+      action="not visible yet"
+    elif [[ "$placeholder" != "true" ]]; then
       echo "error: $name@$version on npm isn't a placeholder." >&2
       exit 1
+    else
+      action="on npm"
     fi
-    action="on npm"
   elif [[ -z "$live" ]]; then
     action=publish
   else
@@ -90,19 +98,23 @@ next_steps() {
   echo "Next, run deprecate-placeholder.sh with the same arguments. A version that was just"
   echo "published can take a few minutes to appear; that script lists any it can't see yet."
 }
-if [[ " ${actions[*]} " != *" publish "* ]]; then
+if [[ " ${actions[*]} " == *" publish "* ]]; then
+  confirm
+else
   echo "Nothing to publish."
-  next_steps
-  exit 0
 fi
-confirm
 
 failed=()
+pending=()
 for i in "${!names[@]}"; do
-  if [[ "${actions[i]}" != "publish" ]]; then
-    continue
-  fi
   name="${names[i]}"
+  case "${actions[i]}" in
+    "not visible yet")
+      pending+=("$name")
+      continue
+      ;;
+    "on npm") continue ;;
+  esac
   registry_options "$name"
   echo "Publishing $name@$version."
   if ! (cd "$work/$i" && npm publish "${options[@]}" --access public --tag latest --provenance=false); then
@@ -112,13 +124,26 @@ for i in "${!names[@]}"; do
 done
 
 echo
+status=0
+if ((${#pending[@]} > 0)); then
+  echo "npm lists $version for these packages but can't look it up yet, so they weren't published:" >&2
+  printf '  %s\n' "${pending[@]}" >&2
+  echo "A version that was just published can take a few minutes to appear. Run the script" >&2
+  echo "again with the same arguments in a few minutes to check them." >&2
+  status=1
+fi
 if ((${#failed[@]} > 0)); then
   echo "These packages failed:" >&2
   printf '  %s\n' "${failed[@]}" >&2
   echo "Run the script again with the same arguments to finish them. A 0.0.0 that was" >&2
   echo "published moments ago may not be visible yet, and npm refuses to publish it again:" >&2
   echo "wait a few minutes first." >&2
-  exit 1
+  status=1
 fi
-echo "Done."
+if ((status != 0)); then
+  exit "$status"
+fi
+if [[ " ${actions[*]} " == *" publish "* ]]; then
+  echo "Done."
+fi
 next_steps

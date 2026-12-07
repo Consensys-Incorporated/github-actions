@@ -68,11 +68,12 @@ registry_options() {
   fi
 }
 
-# Usage: npm_view <spec> <field>
+# Usage: npm_view <spec> <field> [<status>]
 # Prints <field> of <spec> as npm reports it to the logged-in user, one value
-# per line, or nothing if npm has no match (E404). Fails on any other error,
-# so that an outage can't read as "not on npm". `npm view` always asks the
-# registry rather than npm's cache.
+# per line, or nothing if npm has no match (E404), in which case it returns
+# <status> (default 0). Fails on any other error, so that an outage can't read
+# as "not on npm". `npm view` always asks the registry rather than npm's
+# cache.
 npm_view() {
   local name="$1" output status
   if [[ "$name" == ?*@* ]]; then
@@ -88,7 +89,7 @@ npm_view() {
     return 0
   fi
   if [[ "$(jq --raw-output '.error.code? // empty' <<<"$output" 2>/dev/null)" == "E404" ]]; then
-    return 0
+    return "${3:-0}"
   fi
   echo "error: 'npm view $1 $2' failed with exit code $status: $output" >&2
   cat "$work/npm-error" >&2
@@ -112,12 +113,25 @@ read_versions() {
 }
 
 # Usage: read_placeholder <name>
-# Sets `placeholder` to "true" if <name>@0.0.0 on npm is a placeholder, and
-# "false" if not. Exits if npm can't be asked. Call it as a command, not in a
-# condition or a command substitution, where `set -e` doesn't apply.
+# Sets `placeholder` to "true" if <name>@0.0.0 on npm is a placeholder, "false"
+# if npm finds it but it isn't, and "missing" if npm doesn't find it: for a few
+# minutes after a publish, npm can list 0.0.0 among the versions and still not
+# find it. Exits if npm can't be asked. Call it as a command, not in a
+# command substitution, from which neither `placeholder` nor the exit would
+# reach the caller.
 read_placeholder() {
-  local description
-  description="$(npm_view "$1@$version" description)"
+  local description status
+  # 10 on E404: npm_view's own failures return 1, and jq's 2 to 5.
+  set +e
+  description="$(npm_view "$1@$version" description 10)"
+  status=$?
+  set -e
+  if ((status == 10)); then
+    placeholder=missing
+    return 0
+  elif ((status != 0)); then
+    exit "$status"
+  fi
   placeholder=false
   if [[ "$description" == Placeholder.* ]]; then
     placeholder=true

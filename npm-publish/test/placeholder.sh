@@ -164,6 +164,31 @@ run "$PUBLISH" y -- a
 check "publish: a 0.0.0 on npm that isn't a placeholder: refused, nothing done" \
   nothing_done "@test/a@0.0.0 on npm isn't a placeholder"
 
+# Moments after a publish, npm may list 0.0.0 among the versions and still
+# answer E404 for it: not published again, listed, and the others go on.
+registry '{"@test/a": {"0.0.0-stage": {"stub": true}, "0.0.0": {"description": "Placeholder."}}}'
+run "$PUBLISH" y SHIM_STALE_VIEW=@test/a@0.0.0 -- a b
+publish_stale() {
+  ((STATUS == 1)) && [[ "$(grep -o '"name":"[^"]*"' "$WORK/log")" == '"name":"b"' ]] &&
+    grep -qF "@test/a (not visible yet)" <<<"$LOG" && grep -qx '  @test/a' <<<"$LOG" &&
+    grep -qF "can't look it up yet, so they weren't published" <<<"$LOG" &&
+    grep -qF "in a few minutes" <<<"$LOG" && ! grep -qF "isn't a placeholder" <<<"$LOG" &&
+    ! grep -qF "Done." <<<"$LOG"
+}
+check "publish: 0.0.0 listed but not found yet: not published, listed, the others published, fails" \
+  publish_stale
+registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
+run "$PUBLISH" y SHIM_STALE_VIEW=@test/a@0.0.0 -- a
+publish_stale_only() {
+  ((STATUS == 1)) && commands_are "" && ! grep -qF "Continue?" <<<"$LOG" &&
+    grep -qx '  @test/a' <<<"$LOG" && grep -qF "Nothing to publish." <<<"$LOG"
+}
+check "publish: only a 0.0.0 not found yet: nothing published, without asking, fails" publish_stale_only
+registry '{"@test/a": {"0.0.0": {"description": "A real release."}}, "b": {"0.0.0": {"description": "Placeholder."}}}'
+run "$PUBLISH" y SHIM_STALE_VIEW=b@0.0.0 -- b a
+check "publish: one 0.0.0 not found yet, another that isn't a placeholder: refused, nothing done" \
+  nothing_done "@test/a@0.0.0 on npm isn't a placeholder"
+
 registry '{"!error": {}}'
 run "$PUBLISH" y -- a
 check "publish: an npm lookup error other than E404: fails with npm's error, nothing done" \
@@ -213,6 +238,23 @@ not_on_npm() {
     grep -qF "have no 0.0.0 on npm yet" <<<"$LOG"
 }
 check "deprecate: 0.0.0 not visible yet: listed, nothing done" not_on_npm
+
+# Moments after a publish, npm may list 0.0.0 among the versions and still
+# answer E404 for it: listed as not on npm yet, and the others go on.
+registry '{"@test/a": {"0.0.0-stage": {"stub": true}, "0.0.0": {"description": "Placeholder."}},
+  "b": {"0.0.0": {"description": "Placeholder."}}}'
+run "$DEPRECATE" y SHIM_STALE_VIEW=@test/a@0.0.0 -- a b
+deprecate_stale() {
+  ((STATUS == 1)) && [[ "$(cat "$WORK/log")" == "deprecate b@0.0.0" ]] &&
+    grep -qF "@test/a (not on npm)" <<<"$LOG" && grep -qx '  @test/a' <<<"$LOG" &&
+    grep -qF "have no 0.0.0 on npm yet" <<<"$LOG" && ! grep -qF "isn't a placeholder" <<<"$LOG" &&
+    ! deprecated @test/a 0.0.0 && ! deprecated @test/a 0.0.0-stage && deprecated b 0.0.0
+}
+check "deprecate: 0.0.0 listed but not found yet: listed, the others deprecated, fails" deprecate_stale
+registry '{"@test/a": {"0.0.0": {"description": "A real release."}}, "b": {"0.0.0": {"description": "Placeholder."}}}'
+run "$DEPRECATE" y SHIM_STALE_VIEW=b@0.0.0 -- b a
+check "deprecate: one 0.0.0 not found yet, another that isn't a placeholder: refused, nothing done" \
+  nothing_done "@test/a@0.0.0 on npm isn't a placeholder"
 
 registry '{}'
 run "$PUBLISH" y -- a b
