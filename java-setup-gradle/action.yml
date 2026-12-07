@@ -12,15 +12,62 @@ inputs:
     description: "jdk distribution to use"
     required: false
     default: 'temurin'
+  cache-read-only:
+    description: >-
+      'true' to only read the Gradle cache. The default is setup-gradle's own:
+      write on the default branch, read-only elsewhere.
+    required: false
+    default: ${{ github.event.repository != null && github.ref_name != github.event.repository.default_branch }}
+  cache-key:
+    description: >-
+      Share one Gradle cache entry between every job that passes the same key.
+      By default setup-gradle keys the entry by job, and a read-only job falls
+      back to whichever entry was written last, which may not hold the
+      dependencies it needs. Give one job per workflow cache-read-only 'false'
+      so that only it writes the shared entry.
+    required: false
+    default: ''
 
 runs:
   using: "composite"
   steps:
+    # The Actions cache compresses with zstd. GitHub's runners have it; some
+    # container images don't.
+    - name: Ensure zstd is available
+      shell: bash
+      run: |
+        if ! command -v zstd > /dev/null 2>&1; then
+          if [ "$(id -u)" -eq 0 ]; then
+            apt=(apt-get)
+          else
+            apt=(sudo apt-get)
+          fi
+          "${apt[@]}" update
+          "${apt[@]}" install --yes --no-install-recommends zstd
+        fi
+
     - name: Set up JDK
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: ${{ inputs.VERSION }}
         distribution: '${{ inputs.DISTRIBUTION }}'
 
+    # Exported through GITHUB_ENV rather than step env so that setup-gradle's
+    # post step, which saves the entry, computes the same key.
+    - name: Share one Gradle cache entry
+      if: inputs.cache-key != ''
+      shell: bash
+      env:
+        CACHE_KEY: ${{ inputs.cache-key }}
+      run: |
+        if ! [[ "$CACHE_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::Invalid cache-key '$CACHE_KEY'. Only alphanumeric, dash, dot, and underscore allowed."
+          exit 1
+        fi
+        echo "GRADLE_BUILD_ACTION_CACHE_KEY_JOB=$CACHE_KEY" >> "$GITHUB_ENV"
+        echo "GRADLE_BUILD_ACTION_CACHE_KEY_JOB_INSTANCE=shared" >> "$GITHUB_ENV"
+
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      with:
+        cache-read-only: ${{ inputs.cache-read-only }}
