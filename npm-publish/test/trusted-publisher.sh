@@ -139,8 +139,10 @@ cp "$WORK/trust.json" "$WORK/trust.json.saved"
 jq -n '{"@test/a": [{id: "3", type: "github", repository: "o/r", file: "release.yml",
   environment: "npm-publish", permissions: ["createPackage", "createStagedPackage"]}]}' >"$WORK/trust.json"
 run y -- "${ARGS[@]}" a
-check "a configuration that also allows direct publishing: differs" \
-  eval '((STATUS != 0)) && grep -qF "permissions: createPackage, createStagedPackage (id 3)" <<<"$LOG"'
+also_direct() {
+  ((STATUS != 0)) && grep -qF "permissions: createPackage, createStagedPackage (id 3)" <<<"$LOG"
+}
+check "a configuration that also allows direct publishing: differs" also_direct
 mv "$WORK/trust.json.saved" "$WORK/trust.json"
 run y -- "${ARGS[@]}" a b c
 differs_only() {
@@ -199,13 +201,17 @@ echo '{"name": "b", "repository": "github:o/r"}' >"$REPO/b/package.json"
 # A failed lookup isn't reported as "not on npm".
 echo '{}' >"$WORK/trust.json"
 run y SHIM_FAIL_VIEW=@test/a -- "${ARGS[@]}" a
-check "the npm lookup fails: fails with npm's error, not as not on npm" \
-  eval 'nothing_done "npm error code E500" && ! grep -qF "isn'"'"'t on npm" <<<"$LOG"'
+lookup_failed() {
+  nothing_done "npm error code E500" && ! grep -qF "isn't on npm" <<<"$LOG"
+}
+check "the npm lookup fails: fails with npm's error, not as not on npm" lookup_failed
 
 echo '{"name": "restricted", "publishConfig": {"access": "restricted"}, "repository": "o/r"}' >"$REPO/u/package.json"
 run y -- "${ARGS[@]}" u
-check "restricted package: refused, without mentioning a placeholder" \
-  eval 'nothing_done "is restricted. The action publishes only public packages." && ! grep -qF placeholder <<<"$LOG"'
+restricted_refused() {
+  nothing_done "is restricted. The action publishes only public packages." && ! grep -qF placeholder <<<"$LOG"
+}
+check "restricted package: refused, without mentioning a placeholder" restricted_refused
 
 echo '{}' >"$WORK/trust.json"
 run y -- "${ARGS[@]}" a other
