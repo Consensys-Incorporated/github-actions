@@ -2,6 +2,7 @@
 # On every push to the default branch we create develop
 # On every actual version x.y.z we create x.y.z && latest (not for -SNAPSHOT etc etc)
 # On any other tag (eg x.y.z-RC1) we create that version only
+# tag-suffix is appended to every tag; unsuffixed-tags adds each one without it too
 name: 'docker-metadata'
 description: 'Composite action to get docker metadata'
 inputs:
@@ -15,11 +16,26 @@ inputs:
     description: 'appended to every tag, eg `-distroless` for an image variant'
     required: false
     default: ''
+  unsuffixed-tags:
+    description: "'true' to also create every tag without tag-suffix, for the variant that is the default image"
+    required: false
+    default: 'false'
+  major-minor-tag:
+    description: "'true' to also tag a final x.y.z release x.y"
+    required: false
+    default: 'false'
+  sha-tag:
+    description: "'true' to also tag a default branch build with its full commit SHA"
+    required: false
+    default: 'false'
 
 outputs:
   tags:
     description: 'docker tags'
     value: ${{ steps.docker-metadata.outputs.tags }}
+  primary-tag:
+    description: 'the first of the tags: the version (or develop) with tag-suffix'
+    value: ${{ steps.docker-metadata.outputs.primary-tag }}
   push:
     description: 'docker push'
     value: ${{ steps.docker-metadata.outputs.push }}
@@ -39,6 +55,9 @@ runs:
         DOCKER_REPO: ${{ inputs.docker-repo }}
         PUBLISH_VERSION: ${{ inputs.publish-version }}
         TAG_SUFFIX: ${{ inputs.tag-suffix }}
+        UNSUFFIXED_TAGS: ${{ inputs.unsuffixed-tags }}
+        MAJOR_MINOR_TAG: ${{ inputs.major-minor-tag }}
+        SHA_TAG: ${{ inputs.sha-tag }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         EVENT_NAME: ${{ github.event_name }}
       run:  |
@@ -54,18 +73,40 @@ runs:
             echo "::error::Invalid tag-suffix '$TAG_SUFFIX'. Only alphanumeric, dash, dot, and underscore allowed."
             exit 1
           fi
+          for flag in UNSUFFIXED_TAGS MAJOR_MINOR_TAG SHA_TAG; do
+            if [[ "${!flag}" != "true" && "${!flag}" != "false" ]]; then
+              echo "::error::Invalid ${flag,,} '${!flag}'. Must be 'true' or 'false'."
+              exit 1
+            fi
+          done
 
-          # Calculate Docker Tags
+          # Calculate Docker Tags: the names first, then each with tag-suffix (and without it)
           if [[ "$PUBLISH_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            TAGS="$DOCKER_REPO:$PUBLISH_VERSION$TAG_SUFFIX"
-            TAGS="$TAGS,$DOCKER_REPO:latest$TAG_SUFFIX"
+            NAMES=("$PUBLISH_VERSION")
+            if [ "$MAJOR_MINOR_TAG" = "true" ]; then
+              NAMES+=("${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+            fi
+            NAMES+=(latest)
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             # a pre-release such as x.y.z-RC1: its own tag, never latest or develop
-            TAGS="$DOCKER_REPO:$PUBLISH_VERSION$TAG_SUFFIX"
+            NAMES=("$PUBLISH_VERSION")
           else
-            TAGS="$DOCKER_REPO:develop$TAG_SUFFIX"
+            NAMES=(develop)
+            if [ "$SHA_TAG" = "true" ]; then
+              NAMES+=("$GITHUB_SHA")
+            fi
           fi
-          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+          TAGS=()
+          for name in "${NAMES[@]}"; do
+            TAGS+=("$DOCKER_REPO:$name$TAG_SUFFIX")
+          done
+          if [ "$UNSUFFIXED_TAGS" = "true" ] && [ -n "$TAG_SUFFIX" ]; then
+            for name in "${NAMES[@]}"; do
+              TAGS+=("$DOCKER_REPO:$name")
+            done
+          fi
+          echo "tags=$(IFS=,; echo "${TAGS[*]}")" >> $GITHUB_OUTPUT
+          echo "primary-tag=${TAGS[0]}" >> $GITHUB_OUTPUT
 
           # Determine Push Flag
           if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$GITHUB_REF" == refs/tags/* ]] && \
