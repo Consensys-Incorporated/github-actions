@@ -7,6 +7,10 @@
 
 set -euo pipefail
 
+# Keep the user's git configuration, such as a global excludes file, out of the
+# scratch repositories.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check-readme-actions.sh"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-readme-actions.XXXXXX")"
@@ -40,7 +44,8 @@ make_repo() {
 
 # Usage: expect <description> <repo> <pass|fail> [<expected output line>...]
 # Runs the check in <repo> and compares its exit status with the expectation.
-# Each expected line must appear verbatim in the output.
+# Each expected line must appear verbatim in the output, and the output must
+# have no other error annotations.
 expect() {
   local description="$1" repo="$2" expected="$3"
   shift 3
@@ -51,12 +56,17 @@ expect() {
   if [[ "$actual" != "$expected" ]]; then
     problems+=("expected the check to $expected, but it did $actual")
   fi
-  local line
+  local line expected_errors=0 errors
   for line in "$@"; do
+    [[ "$line" != ::error* ]] || expected_errors=$((expected_errors + 1))
     if ! grep -qxF -- "$line" <<<"$output"; then
       problems+=("missing output line: $line")
     fi
   done
+  errors="$(grep -c '^::error' <<<"$output" || true)"
+  if ((errors != expected_errors)); then
+    problems+=("expected $expected_errors error annotations, got $errors")
+  fi
   if ((${#problems[@]} == 0)); then
     echo "ok - $description"
   else
@@ -92,20 +102,24 @@ EOF
 expect "good links, nested and action.yaml actions" "$repo" pass \
   "README.md lists every action (4)."
 
-repo="$(make_repo bad-link a/action.yml b/action.yml c/action.yml d/action.yml <<'EOF'
+repo="$(make_repo bad-link a/action.yml b/action.yml c/action.yml d/action.yml e/action.yaml f/action.yml <<'EOF'
 ## Actions
 
 - [`a`](nowhere): bad.
 - [`b`](a): another action's directory.
 - [`c`](c/README.md): a file that isn't the action.
 - [`d`](): empty.
+- [`e`](e/action.yml): the action has action.yaml.
+- [`f`](f/action.yaml): the action has action.yml.
 EOF
 )"
 expect "a bad link" "$repo" fail \
   "::error file=README.md,line=3::a links to nowhere; link it to a, a/action.yml or a/action.yaml." \
   "::error file=README.md,line=4::b links to a; link it to b, b/action.yml or b/action.yaml." \
   "::error file=README.md,line=5::c links to c/README.md; link it to c, c/action.yml or c/action.yaml." \
-  "::error file=README.md,line=6::d links to ; link it to d, d/action.yml or d/action.yaml."
+  "::error file=README.md,line=6::d links to ; link it to d, d/action.yml or d/action.yaml." \
+  "::error file=README.md,line=7::e links to e/action.yml, which isn't a tracked file." \
+  "::error file=README.md,line=8::f links to f/action.yaml, which isn't a tracked file."
 
 repo="$(make_repo not-entry a/action.yml <<'EOF'
 ## Actions
