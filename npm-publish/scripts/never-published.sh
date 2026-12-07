@@ -4,9 +4,9 @@
 # Usage: never-published.sh <name>
 #
 # Prints <name> if npm has no version of it at all, not counting 0.0.0-stage:
-# the registry creates that when a package's first version is staged, before
-# anyone approves it. Fails if npm can't be reached, rather than reporting the
-# package as never published. <name> must already be validated
+# the registry may create that stub for a new package before its first
+# version is visible. Fails if npm can't be reached, rather than reporting
+# the package as never published. <name> must already be validated
 # (needs-publish.sh does).
 
 set -euo pipefail

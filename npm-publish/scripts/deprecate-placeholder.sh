@@ -3,9 +3,9 @@
 #
 # Usage: deprecate-placeholder.sh <package directory>...
 #
-# Deprecates the placeholder 0.0.0 of each package, once stage-placeholder.sh
-# has staged it and it has been approved on npmjs.com. Also deprecates the
-# 0.0.0-stage stub the registry creates for a new package that is staged.
+# Deprecates the placeholder 0.0.0 of each package, once publish-placeholder.sh
+# has published it. Also deprecates the 0.0.0-stage stub that the registry may
+# create for a new package.
 #
 # Run it on a workstation, logged in to npm (`npm login`) as a user who can
 # deprecate the packages. npm asks for two-factor authentication for each
@@ -15,8 +15,8 @@
 # deprecating anything if the package is private, has an invalid name, sets
 # `publishConfig.access` to "restricted", has a 0.0.0 on npm that isn't a
 # placeholder, or has versions on npm but no 0.0.0. A package whose 0.0.0
-# isn't on npm yet (not approved yet, or not yet visible) is listed, and the
-# others go on. A package whose placeholder is already deprecated with the
+# isn't on npm yet (a new version can take a few minutes to appear) is
+# listed, and the others go on. A package whose placeholder is already deprecated with the
 # placeholder message is skipped. After confirmation, deprecates the rest. A
 # package that fails doesn't stop the others. If any package failed or wasn't
 # on npm yet, the script lists them at the end and exits with an error;
@@ -112,8 +112,8 @@ status=0
 if ((${#pending[@]} > 0)); then
   echo "These packages have no $version on npm yet:" >&2
   printf '  %s\n' "${pending[@]}" >&2
-  echo "Approve their staged versions on npmjs.com, or stage them with stage-placeholder.sh," >&2
-  echo "then run this script again. An approved version can take a few minutes to appear." >&2
+  echo "A version that was just published can take a few minutes to appear. Run this script" >&2
+  echo "again later, or publish-placeholder.sh first if their placeholders weren't published." >&2
   status=1
 fi
 if ((${#failed[@]} > 0)); then

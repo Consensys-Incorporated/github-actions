@@ -6,25 +6,23 @@
 #   registry.json: {"<name>": {"<version>": {"description", "stub",
 #     "deprecated"}}}. {"!error": {}} makes `view` fail with E500.
 #   restricted: package names, one per line, visible only when logged in.
-#   staged.json: the staged versions, as `npm stage list --json` prints them.
-#   log: what it publishes, stages and deprecates, one line each.
+#   log: what it publishes and deprecates, one line each.
 # Logged in means SHIM_LOGGED_IN is set. SHIM_NPM_VERSION is the version it
 # reports (default 11.20.0). SHIM_FAIL_VIEW names a spec whose `view` fails
-# with E500. SHIM_FAIL_STAGE and SHIM_FAIL_DEPRECATE name a
-# package whose stage or deprecation fails.
+# with E500. SHIM_FAIL_PUBLISH and SHIM_FAIL_DEPRECATE name a package whose
+# publish or deprecation fails.
 #
 # Every command fails unless it runs in a directory with its own package.json
 # and no .npmrc (npm would otherwise load an .npmrc from a parent directory),
 # and unless its options include `--registry https://registry.npmjs.org` and,
-# for a scoped package, `--@<scope>:registry=https://registry.npmjs.org`
-# (except `stage list`, which takes only --registry).
+# for a scoped package, `--@<scope>:registry=https://registry.npmjs.org`.
 #   --version
 #   whoami [options]: prints "tester".
 #   view [options] -- <spec> versions|description|stub|deprecated: as npm,
 #     E404 if no match.
-#   stage list [options] --json
-#   stage publish [options]: stages the package in the current directory;
-#     adds the registry's 0.0.0-stage stub if the package is new.
+#   publish [options]: publishes the package in the current directory, as
+#     the registry did on 2026-12-04: with a 0.0.0-stage stub if the package
+#     is new. Fails if the version is already there.
 #   deprecate [options] -- <name>@<version>[ || <version>...] <message>
 
 state="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,10 +38,6 @@ if [[ ! -f package.json || -e .npmrc ]]; then
 fi
 command="$1"
 shift
-if [[ "$command" == "stage" ]]; then
-  command="stage $1"
-  shift
-fi
 options=()
 while (($# > 0)) && [[ "$1" != "--" ]]; do
   options+=("$1")
@@ -51,7 +45,7 @@ while (($# > 0)) && [[ "$1" != "--" ]]; do
 done
 case "$command" in
   view | deprecate) spec="$2" ;;
-  "stage publish") spec="$(jq -r .name package.json)" ;;
+  publish) spec="$(jq -r .name package.json)" ;;
   *) spec="" ;;
 esac
 if [[ "$spec" == ?*@* ]]; then name="${spec%@*}"; else name="$spec"; fi
@@ -60,12 +54,7 @@ if [[ " ${options[*]} " != *" --registry https://registry.npmjs.org "* ]]; then
   echo "npm shim: $command without --registry https://registry.npmjs.org" >&2
   exit 1
 fi
-if [[ "$command" == "stage list" ]]; then
-  if [[ " ${options[*]} " == *":registry="* ]]; then
-    echo "npm shim: stage list with a scope's registry" >&2
-    exit 1
-  fi
-elif [[ "$name" == @*/* && " ${options[*]} " != *" --${name%%/*}:registry=https://registry.npmjs.org "* ]]; then
+if [[ "$name" == @*/* && " ${options[*]} " != *" --${name%%/*}:registry=https://registry.npmjs.org "* ]]; then
   echo "npm shim: $command without --${name%%/*}:registry=https://registry.npmjs.org" >&2
   exit 1
 fi
@@ -111,25 +100,21 @@ case "$command" in
         ;;
     esac
     ;;
-  "stage list")
-    if [[ " ${options[*]} " != *" --json "* ]]; then
-      echo "npm shim: stage list without --json" >&2
-      exit 1
-    fi
-    cat "$state/staged.json"
-    ;;
-  "stage publish")
-    if [[ "$name" == "${SHIM_FAIL_STAGE:-}" ]]; then
-      echo "npm shim: staging $name fails" >&2
+  publish)
+    if [[ "$name" == "${SHIM_FAIL_PUBLISH:-}" ]]; then
+      echo "npm shim: publishing $name fails" >&2
       exit 1
     fi
     version="$(jq -r .version package.json)"
-    update --arg name "$name" '.[$name] //= {"0.0.0-stage": {stub: true,
-      description: "Temporary package placeholder for staged publishing"}}'
-    jq --arg name "$name" --arg version "$version" \
-      '. + [{packageName: $name, version: $version, status: "staged"}]' \
-      "$state/staged.json" >"$state/staged.json.new" && mv "$state/staged.json.new" "$state/staged.json"
-    echo "stage publish ${options[*]} $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
+    if jq -e --arg name "$name" --arg version "$version" '.[$name][$version]' "$registry" >/dev/null; then
+      echo "npm error code E403: You cannot publish over the previously published versions" >&2
+      exit 1
+    fi
+    update --arg name "$name" --arg version "$version" --arg description "$(jq -r '.description // ""' package.json)" '
+      .[$name] //= {"0.0.0-stage": {stub: true,
+        description: "Temporary package placeholder for staged publishing"}}
+      | .[$name][$version] = {description: $description}'
+    echo "publish ${options[*]} $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
     ;;
   deprecate)
     if [[ "$name" == "${SHIM_FAIL_DEPRECATE:-}" ]]; then

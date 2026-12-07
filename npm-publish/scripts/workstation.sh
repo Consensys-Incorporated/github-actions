@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by the scripts that run on a workstation, logged in to npm:
-# stage-placeholder.sh and deprecate-placeholder.sh. Not for CI.
+# publish-placeholder.sh and deprecate-placeholder.sh. Not for CI.
 #
 # Unlike the action's npm-view.sh, these run npm with the user's environment
 # and configuration: their login, and any proxy or version manager they need.
@@ -14,7 +14,9 @@
 
 registry=https://registry.npmjs.org
 version=0.0.0
-# The version the registry creates when a package's first version is staged.
+# A stub version the registry creates for some new packages: npm documents it
+# for a package's first staged version, and created it on 2026-12-04 for new
+# packages published with a plain `npm publish`.
 stub_version=0.0.0-stage
 deprecation="Placeholder published to set up trusted publishing. It contains no code; install a later version."
 
@@ -123,7 +125,7 @@ npm_view() {
 
 # Usage: read_versions <name>
 # Sets `live` to the versions of <name> on npm, one per line, without the stub
-# the registry creates when a new package is staged, and `stub` to "true" if
+# the registry may create for a new package, and `stub` to "true" if
 # that stub is there. npm reports a restricted package only to a user who can
 # read it. An unpublished package reads as not on npm.
 read_versions() {
