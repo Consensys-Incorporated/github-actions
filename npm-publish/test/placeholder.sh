@@ -111,8 +111,10 @@ check "publish: placeholder without a description, license or repository" \
   grep -qF 'publish --registry https://registry.npmjs.org --access public --tag latest --provenance=false {"name":"b","version":"0.0.0","description":"Placeholder."}' "$WORK/log"
 
 run "$PUBLISH" y -- a b
-check "publish: 0.0.0 already on npm, with the stub: skipped, without asking" \
-  eval 'succeeded "" && ! grep -qF "Continue?" <<<"$LOG"' 
+not_asked() {
+  succeeded "" && ! grep -qF "Continue?" <<<"$LOG"
+}
+check "publish: 0.0.0 already on npm, with the stub: skipped, without asking" not_asked
 check "publish: 0.0.0 already on npm: listed as on npm" grep -qF "@test/a (on npm)" <<<"$LOG"
 
 # Only the registry's stub (the publish failed, or isn't visible yet):
@@ -124,8 +126,10 @@ check "publish: only the stub on npm: published" succeeded "publish --registry"
 # A placeholder followed by a release: still skipped, so a rerun goes on.
 registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}, "1.0.0": {}}}'
 run "$PUBLISH" y -- a b
-check "publish: placeholder and a later release on npm: skipped, the others published" \
-  eval 'succeeded "publish --registry" && grep -qF "@test/a (on npm)" <<<"$LOG"'
+skipped_on_npm() {
+  succeeded "publish --registry" && grep -qF "@test/a (on npm)" <<<"$LOG"
+}
+check "publish: placeholder and a later release on npm: skipped, the others published" skipped_on_npm
 
 registry '{"@test/a": {"1.0.0": {}}}'
 run "$PUBLISH" y -- b a
@@ -138,8 +142,10 @@ run "$PUBLISH" y SHIM_FAIL_VIEW=@test/a@0.0.0-stage -- a
 check "publish: the stub lookup fails: fails with npm's error, nothing done" nothing_done "npm error code E500"
 registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
 run "$PUBLISH" y SHIM_FAIL_VIEW=@test/a@0.0.0 -- a
-check "publish: the placeholder lookup fails: fails with npm's error, nothing done" \
-  eval 'nothing_done "npm error code E500" && ! grep -qF "isn'"'"'t a placeholder" <<<"$LOG"'
+lookup_failed() {
+  nothing_done "npm error code E500" && ! grep -qF "isn't a placeholder" <<<"$LOG"
+}
+check "publish: the placeholder lookup fails: fails with npm's error, nothing done" lookup_failed
 
 # A 0.0.0-stage that isn't the registry's stub is a version like any other.
 registry '{"@test/a": {"0.0.0-stage": {}}}'
@@ -174,7 +180,10 @@ check "publish: any npm version" succeeded "publish --registry"
 registry '{}'
 mkdir -p "$WORK/o'brien"
 run "$PUBLISH" n "TMPDIR=$WORK/o'brien" -- a
-check "publish: a temporary directory with a quote in its path: removed" eval '[[ -z "$(ls -A "$WORK/o'"'"'brien")" ]]'
+quoted_removed() {
+  [[ -z "$(ls -A "$WORK/o'brien")" ]]
+}
+check "publish: a temporary directory with a quote in its path: removed" quoted_removed
 run "$PUBLISH" y -- a private
 check "publish: private package: refused, nothing done" nothing_done "@test/private"
 run "$PUBLISH" y -- a restricted
@@ -226,9 +235,6 @@ check "deprecate: with the placeholder message" all_deprecated
 check "deprecate: links each package's trusted publisher settings" \
   grep -qF 'https://www.npmjs.com/package/@test/a/access' <<<"$LOG"
 
-not_asked() {
-  succeeded "" && ! grep -qF "Continue?" <<<"$LOG"
-}
 run "$DEPRECATE" y -- a b
 check "deprecate: already deprecated: skipped, without asking" not_asked
 

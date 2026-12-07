@@ -110,10 +110,12 @@ case "$command" in
       echo "npm error code E403: You cannot publish over the previously published versions" >&2
       exit 1
     fi
+    # shellcheck disable=SC2016 # A jq program.
     update --arg name "$name" --arg version "$version" --arg description "$(jq -r '.description // ""' package.json)" '
       .[$name] //= {"0.0.0-stage": {stub: true,
         description: "Temporary package placeholder for staged publishing"}}
       | .[$name][$version] = {description: $description}'
+    # shellcheck disable=SC2012 # The test's own file names.
     echo "publish ${options[*]} $(jq -c . package.json) [files=$(LC_ALL=C ls -A | tr '\n' ' ')]" >>"$state/log"
     ;;
   deprecate)
@@ -122,6 +124,7 @@ case "$command" in
       exit 1
     fi
     range="${spec##*@}"
+    # shellcheck disable=SC2016 # A jq program.
     update --arg name "$name" --arg range "$range" --arg message "$3" '
       ($range | split(" || ")) as $versions
       | .[$name] |= with_entries(if (.key | IN($versions[])) then .value.deprecated = $message else . end)'

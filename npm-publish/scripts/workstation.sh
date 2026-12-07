@@ -70,6 +70,7 @@ setup() {
   if [[ -n "${1:-}" ]]; then
     npm_version="$(cd "$work" && npm --version)"
     if [[ ! "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]]; then
+      # shellcheck disable=SC2016 # Literal backticks in the message.
       printf 'error: npm %s or later is required; `npm --version` printed %q.\n' "$1" "$npm_version" >&2
       exit 1
     fi
