@@ -1,0 +1,51 @@
+# Runs ShellCheck on every shell script in the repository: each tracked file
+# that ends in .sh or starts with a sh or bash shebang. Scripts inline in
+# action.yml and workflow files aren't checked.
+name: ShellCheck
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  SHELLCHECK_VERSION: v0.11.0
+  # The release asset's digest, as GitHub reports it.
+  SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # A pinned release, rather than the runner image's package, so that a
+      # new image can't change the findings.
+      - name: Install ShellCheck
+        run: |
+          tarball="shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/$tarball"
+          echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION" >>"$GITHUB_PATH"
+
+      - name: Run ShellCheck
+        run: |
+          shellcheck --version
+          git ls-files -z | while IFS= read -r -d '' file; do
+            if [[ "$file" == *.sh ]] || head -n 1 -- "$file" | grep -qE '^#!.*[/ ](ba)?sh( |$)'; then
+              printf '%s\0' "$file"
+            fi
+          done >"$RUNNER_TEMP/scripts"
+          tr '\0' '\n' <"$RUNNER_TEMP/scripts"
+          xargs -0 shellcheck --external-sources <"$RUNNER_TEMP/scripts"
