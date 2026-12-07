@@ -137,9 +137,6 @@ check "publish: versions on npm but no 0.0.0: refused, nothing done" \
   nothing_done "@test/a has versions on npm other than 0.0.0"
 
 # A failed lookup inside a test must still stop the script.
-registry '{"@test/a": {"0.0.0-stage": {"stub": true}}}'
-run "$PUBLISH" y SHIM_FAIL_VIEW=@test/a@0.0.0-stage -- a
-check "publish: the stub lookup fails: fails with npm's error, nothing done" nothing_done "npm error code E500"
 registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
 run "$PUBLISH" y SHIM_FAIL_VIEW=@test/a@0.0.0 -- a
 lookup_failed() {
@@ -147,11 +144,11 @@ lookup_failed() {
 }
 check "publish: the placeholder lookup fails: fails with npm's error, nothing done" lookup_failed
 
-# A 0.0.0-stage that isn't the registry's stub is a version like any other.
+# Any 0.0.0-stage counts as the stub, as in the action's never-published.sh.
 registry '{"@test/a": {"0.0.0-stage": {}}}'
 run "$PUBLISH" y -- a
-check "publish: a 0.0.0-stage that isn't a stub: refused, nothing done" \
-  nothing_done "@test/a has versions on npm other than 0.0.0"
+check "publish: a 0.0.0-stage not marked as a stub: counts as the stub, published" \
+  succeeded "publish --registry"
 
 # npm shows a restricted package only to a user who can read it, so the lookup
 # must be made logged in.

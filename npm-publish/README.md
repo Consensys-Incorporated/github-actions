@@ -149,8 +149,8 @@ includes a package:
    A new `0.0.0` can take a few minutes to appear on npm, and npm refuses to publish it again in
    the meantime: if a rerun fails that way, wait and run it again. The registry may also create a
    new package with a `0.0.0-stage` version marked as a stub, which stays. Neither the scripts nor
-   the action count it as a version: until the placeholder is visible, the action fails a release
-   of that package as never published.
+   the action count any `0.0.0-stage` as a version: until the placeholder is visible, the action
+   fails a release of that package as never published.
 
    A package that was unpublished from npm reads as never published. npm refuses to publish a
    version that was ever published, so the placeholder fails if that package once had `0.0.0`.

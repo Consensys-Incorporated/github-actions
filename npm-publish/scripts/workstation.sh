@@ -127,21 +127,16 @@ npm_view() {
 # Usage: read_versions <name>
 # Sets `live` to the versions of <name> on npm, one per line, without the stub
 # the registry may create for a new package, and `stub` to "true" if
-# that stub is there. npm reports a restricted package only to a user who can
+# that stub is there. Any 0.0.0-stage counts as the stub, as in the action's
+# never-published.sh. npm reports a restricted package only to a user who can
 # read it. An unpublished package reads as not on npm.
 read_versions() {
-  local all is_stub
+  local all
   all="$(npm_view "$1" versions)"
   live="$(grep -vxF -- "$stub_version" <<<"$all" || true)"
   stub=false
   if grep -qxF -- "$stub_version" <<<"$all"; then
-    # Assigned first: in a test, a failed lookup wouldn't stop the script.
-    is_stub="$(npm_view "$1@$stub_version" stub)"
-    if [[ "$is_stub" == "true" ]]; then
-      stub=true
-    else
-      live="$all"
-    fi
+    stub=true
   fi
 }
 
