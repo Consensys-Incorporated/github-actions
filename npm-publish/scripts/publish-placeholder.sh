@@ -23,8 +23,8 @@
 # package the user can see isn't taken for a new one. A package whose 0.0.0 is
 # already on npm is skipped, so running the script again finishes a run that
 # stopped partway. For a few minutes after a publish, npm may list a new 0.0.0
-# among the versions before it can look it up: such a package isn't published
-# again, but listed at the end, and the script exits with an error, to be run
+# among the versions before it can look it up: such a package isn't published,
+# but listed at the end, and the script exits with an error, to be run
 # again a few minutes later. After confirmation, publishes <name>@0.0.0 with
 # `--access public`, containing only package.json and README.md. A package
 # that fails doesn't stop the others; the script lists the failures at the

@@ -184,6 +184,13 @@ publish_stale_only() {
     grep -qx '  @test/a' <<<"$LOG" && grep -qF "Nothing to publish." <<<"$LOG"
 }
 check "publish: only a 0.0.0 not found yet: nothing published, without asking, fails" publish_stale_only
+registry '{"@test/a": {"0.0.0": {"description": "Placeholder."}}}'
+run "$PUBLISH" y SHIM_STALE_VIEW=@test/a@0.0.0 SHIM_FAIL_PUBLISH=b -- a b
+publish_stale_and_failed() {
+  ((STATUS == 1)) && commands_are "" && grep -qF "can't look it up yet" <<<"$LOG" &&
+    grep -qx '  @test/a' <<<"$LOG" && grep -qF "These packages failed:" <<<"$LOG" && grep -qx '  b' <<<"$LOG"
+}
+check "publish: one 0.0.0 not found yet, another publish fails: both listed, fails" publish_stale_and_failed
 registry '{"@test/a": {"0.0.0": {"description": "A real release."}}, "b": {"0.0.0": {"description": "Placeholder."}}}'
 run "$PUBLISH" y SHIM_STALE_VIEW=b@0.0.0 -- b a
 check "publish: one 0.0.0 not found yet, another that isn't a placeholder: refused, nothing done" \

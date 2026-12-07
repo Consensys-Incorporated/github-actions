@@ -121,7 +121,9 @@ read_versions() {
 # reach the caller.
 read_placeholder() {
   local description status
-  # 10 on E404: npm_view's own failures return 1, and jq's 2 to 5.
+  # 10 on E404. npm_view's other failures return 1, or jq's 2 to 5 through the
+  # `set -e` npm_view restores. Not `|| status=$?`, which would turn `set -e`
+  # off inside npm_view.
   set +e
   description="$(npm_view "$1@$version" description 10)"
   status=$?
