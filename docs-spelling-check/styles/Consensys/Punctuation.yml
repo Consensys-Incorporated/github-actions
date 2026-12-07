@@ -8,6 +8,3 @@ action:
 swap:
   '′': "'"
   '″': '"'
-  # Attempt same as unicode
-  "\u2032": "'"
-  "\u2033": '"'
