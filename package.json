@@ -1,0 +1,22 @@
+{
+  "name": "node-checkout-and-setup-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "devDependencies": {
+    "@lavamoat/allow-scripts": "^5.1.0",
+    "allow-scripts-marker": "file:./marker"
+  },
+  "packageManager": "yarn@4.19.0",
+  "lavamoat": {
+    "allowScripts": {
+      "allow-scripts-marker#1.0.0": true
+    }
+  },
+  "resolutions": {
+    "tar@npm:^7.5.4": "npm:^8.0.2",
+    "glob@npm:^13.0.0": "npm:^14.0.6"
+  }
+}
