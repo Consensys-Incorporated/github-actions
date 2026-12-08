@@ -4,3 +4,6 @@
 docs-spelling-check/styles/Microsoft/
 docs-spelling-check/styles/proselint/
 docs-spelling-check/styles/write-good/
+
+.claude/*.local.*
+.claude/worktrees
