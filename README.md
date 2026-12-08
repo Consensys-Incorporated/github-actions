@@ -11,10 +11,6 @@ Each action's README documents it; an action without one is linked to its `actio
   has user-facing changes but its `CHANGELOG.md` has no entry linking the pull request.
 - [`check-skip-merge-queue`](check-skip-merge-queue): in a merge queue run, reports whether the
   pull request's own run already tested the merge group's tree, so expensive jobs can be skipped.
-- [`docker_image_sanitize_input`](docker_image_sanitize_input/action.yml): validates a Docker
-  image reference against a strict pattern.
-- [`dockerhub-scan-push`](dockerhub-scan-push/action.yml): builds a container image, scans it with
-  Trivy and pushes it to Docker Hub.
 - [`docs-build`](docs-build/action.yml): builds a docs site with npm.
 - [`docs-case-check`](docs-case-check/action.yml): checks the case of documentation file names.
 - [`docs-link-check`](docs-link-check/action.yml): checks documentation links.
@@ -22,17 +18,18 @@ Each action's README documents it; an action without one is linked to its `actio
   npm scripts.
 - [`docs-spelling-check`](docs-spelling-check): lints documentation spelling and style with
   [Vale](https://vale.sh/docs/), as an action or from a local copy of this repository.
-- [`download-artifact-from-private-repo`](download-artifact-from-private-repo/action.yml):
-  downloads a workflow artifact from a private repository, with a GitHub App token.
-- [`ecr-scan-push`](ecr-scan-push/action.yml): builds a container image, scans it with Trivy and
-  pushes it to Amazon ECR.
+- [`java-capture-test-timings`](java-capture-test-timings/action.yml): caches per-class test
+  times from a stage's JUnit XML, for timing-based test sharding.
 - [`java-docker-metadata`](java-docker-metadata/action.yml): computes a Java project image's Docker
   tags, whether to push it, its build date and its git ref.
 - [`java-get-project-version`](java-get-project-version/action.yml): reads a Gradle project's
   version (`./gradlew printVersion`).
+- [`java-merge-junit-xml`](java-merge-junit-xml/action.yml): merges Gradle's JUnit XML files into
+  one `<testsuites>` file.
 - [`java-report-slowest-tests`](java-report-slowest-tests/action.yml): reports the slowest JUnit
   test classes in the job summary.
-- [`java-setup-gradle`](java-setup-gradle/action.yml): sets up a JDK and Gradle.
+- [`java-setup-gradle`](java-setup-gradle/action.yml): sets up a JDK and Gradle, optionally with
+  one Gradle cache entry shared by every job.
 - [`node-checkout-and-setup`](node-checkout-and-setup): checks out a Yarn 4 project if needed,
   sets up Node.js and Corepack, and installs dependencies, optionally caching `node_modules`.
 - [`npm-is-release`](npm-is-release): on a push, decides whether the pushed commit is a release.
@@ -41,8 +38,6 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
   with notes from the changelog, and tags each released package in a monorepo.
 - [`renovatebot`](renovatebot): runs Renovate with a GitHub App.
-- [`secure_github_binary_download`](secure_github_binary_download/action.yml): downloads a GitHub
-  release binary and verifies its SHA-256 checksum.
 - [`slack-notify`](slack-notify/action.yml): posts a notification to a Slack channel.
 
 ## Reusable workflows
