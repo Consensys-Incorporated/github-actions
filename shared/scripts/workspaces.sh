@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Finds the workspace packages of a project without running its package
-# manager or anything else from the repository. Shared by the actions that
-# must agree on the package list, such as npm-publish-release (which tags the
-# packages) and npm-publish (which publishes them).
+# manager or anything else from the repository. Used by npm-publish-release,
+# which tags the packages, and meant to be used by npm-publish, which
+# publishes them, so that both agree on the package list.
 #
 # Usage:
 #   workspaces.sh mode <package manager> [<root>]
@@ -20,20 +20,24 @@
 # Yarn reads the "workspaces" field of <root>/package.json (an array, or an
 # object with "packages"), and follows each workspace's own "workspaces"
 # field. A project is a monorepo if the root package.json has a "workspaces"
-# field. Patterns may be "<dir>/*" or literal paths. The list is in the order
+# field. A pnpm-workspace.yaml fails: the project is probably a pnpm project
+# whose package.json doesn't name pnpm in "packageManager". Patterns may be "<dir>/*" or literal paths. The list is in the order
 # `yarn workspaces list` uses: each workspace followed by its own nested
 # workspaces, children sorted at each level.
 #
 # pnpm reads only the "packages" list of <root>/pnpm-workspace.yaml, with
 # mikefarah yq v4, and fails if the root package.json has a "workspaces"
-# field. A project is a monorepo if that list is not empty; a missing file, a
-# file without "packages", or "packages: []" means a single package. Patterns
+# field. A project is a monorepo if that list has a pattern other than "."
+# that doesn't start with "!"; a missing file, a file without "packages", or
+# "packages: []" means a single package. Patterns
 # may use "*" (one directory level) and "**" (any number of levels, including
 # none), or be literal paths. A pattern starting with "!" excludes the
 # directories it matches, wherever it appears in the list. Packages' own
 # "workspaces" fields and nested pnpm-workspace.yaml files are ignored.
 # Wildcards don't match names that start with "." and don't descend into
-# node_modules or symbolic links. After the root, the list is sorted.
+# node_modules or symbolic links, so a pattern with a name that starts with
+# "." after a wildcard fails. There are no other default ignores. After the
+# root, the list is sorted.
 #
 # Either way, a workspace is a directory with a package.json, and any other
 # pattern ("..", braces, "?", character classes) fails rather than being
@@ -136,8 +140,20 @@ yarn_workspace_children() {
   fi
 }
 
+# yarn_check_root <root>: fails if the project has a pnpm-workspace.yaml.
+# Without a "packageManager" field a project counts as Yarn, and a pnpm
+# project's packages would then go unlisted.
+yarn_check_root() {
+  local root="$1"
+  if [[ -e "$root/pnpm-workspace.yaml" || -L "$root/pnpm-workspace.yaml" ]]; then
+    error "The project has a pnpm-workspace.yaml, but package.json doesn't name pnpm in packageManager. Set packageManager to pnpm@<version>."
+    return 1
+  fi
+}
+
 yarn_mode() {
   local root="$1"
+  yarn_check_root "$root" || return 1
   if [[ "$(jq 'has("workspaces")' "$root/package.json")" == "true" ]]; then
     echo monorepo
   else
@@ -147,6 +163,7 @@ yarn_mode() {
 
 yarn_list() {
   local root="$1"
+  yarn_check_root "$root" || return 1
   declare -gA _visited_workspaces=([.]=1)
   _yarn_list_from "$root" "."
 }
@@ -163,7 +180,7 @@ _yarn_list_from() {
       new_children+=("$child")
     fi
   done <<<"$children"
-  for child in "${new_children[@]}"; do
+  for child in ${new_children[@]+"${new_children[@]}"}; do
     _yarn_list_from "$root" "$child" || return 1
   done
 }
@@ -248,14 +265,20 @@ pnpm_pattern_regex() {
     error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml. Only '*', '**', literal paths and a leading '!' are supported."
     return 1
   fi
+  local wildcard=false
   IFS=/ read -ra segments <<<"$pattern"
   for segment in "${segments[@]}"; do
     if [[ -z "$segment" || "$segment" == "." || "$segment" == ".." ]]; then
       error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: empty, '.' and '..' path segments are not supported."
       return 1
     fi
-    if [[ "$segment" == .* && "$segment" == *'*'* ]]; then
-      error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: wildcards don't match names that start with '.'."
+    # Wildcards skip names that start with ".", so such a name after a
+    # wildcard would never match.
+    if [[ "$segment" == *'*'* ]]; then
+      wildcard=true
+    fi
+    if [[ "$segment" == .* && "$wildcard" == true ]]; then
+      error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: names that start with '.' are not supported in or after a wildcard."
       return 1
     fi
     if [[ "$segment" == "**" ]]; then
@@ -309,14 +332,33 @@ pnpm_candidates() {
   done < <(find "$start" -mindepth 1 ${depth[@]+"${depth[@]}"} \( -name node_modules -o -name '.*' \) -prune -o -type d -print0)
 }
 
+# pnpm_normalize <pattern>: prints <pattern> without leading "./" and
+# trailing "/" ("" for the root).
+pnpm_normalize() {
+  local pattern="$1"
+  while [[ "$pattern" == ./* ]]; do
+    pattern="${pattern#./}"
+  done
+  while [[ "$pattern" == */ ]]; do
+    pattern="${pattern%/}"
+  done
+  [[ "$pattern" != "." ]] || pattern=""
+  printf '%s' "$pattern"
+}
+
+# A monorepo if a pattern, other than "!" ones, names something other than
+# the root.
 pnpm_mode() {
-  local root="$1" patterns
+  local root="$1" patterns pattern
   patterns="$(pnpm_patterns "$root")" || return 1
-  if [[ -n "$patterns" ]]; then
-    echo monorepo
-  else
-    echo single
-  fi
+  while IFS= read -r pattern; do
+    [[ "$pattern" != '!'* ]] || continue
+    if [[ -n "$(pnpm_normalize "$pattern")" ]]; then
+      echo monorepo
+      return 0
+    fi
+  done <<<"$patterns"
+  echo single
 }
 
 pnpm_list() {
@@ -334,13 +376,8 @@ pnpm_list() {
       negated=true
       pattern="${pattern#!}"
     fi
-    while [[ "$pattern" == ./* ]]; do
-      pattern="${pattern#./}"
-    done
-    while [[ "$pattern" == */ ]]; do
-      pattern="${pattern%/}"
-    done
-    if [[ -z "$pattern" || "$pattern" == "." ]]; then
+    pattern="$(pnpm_normalize "$pattern")"
+    if [[ -z "$pattern" ]]; then
       # The root is always a workspace and is never excluded.
       continue
     fi
