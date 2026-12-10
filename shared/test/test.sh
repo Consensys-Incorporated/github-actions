@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests for the shared scripts.
+# Tests for the shared scripts: detect-package-manager.sh and workspaces.sh.
+# The pnpm tests need mikefarah yq v4 on PATH.
 #
 # Usage: shared/test/test.sh
 
@@ -32,6 +33,36 @@ expect() {
   fi
 }
 
+# pkg <dir> [extra jq filter]: writes <dir>/package.json.
+pkg() {
+  local dir="$1" extra="${2:-.}"
+  mkdir -p "$dir"
+  jq -n --arg name "${dir##*/}" "{name: \$name, version: \"1.0.0\"} | $extra" >"$dir/package.json"
+}
+
+# workspaces <command> <package manager> <dir>: runs workspaces.sh, printing
+# its output on one line, or "FAIL: <stderr>" if it fails.
+workspaces() {
+  local out
+  if out="$("$SCRIPTS/workspaces.sh" "$@" 2>"$WORK/stderr")"; then
+    tr '\n' ' ' <<<"$out" | sed 's/ $//'
+  else
+    printf 'FAIL: %s' "$(cat "$WORK/stderr")"
+  fi
+}
+
+# expect_failure <name> <pattern> <command> <package manager> <dir>
+expect_failure() {
+  local test_name="$1" pattern="$2" actual
+  shift 2
+  actual="$(workspaces "$@")"
+  if [[ "$actual" == "FAIL: "* ]] && grep -qF -- "$pattern" <<<"$actual"; then
+    pass "$test_name"
+  else
+    fail "$test_name" "expected a failure containing: $pattern" "got: $actual"
+  fi
+}
+
 # --- detect-package-manager.sh -----------------------------------------------
 
 test_detect_package_manager() {
@@ -57,7 +88,175 @@ EOF
   fi
 }
 
+# --- workspaces.sh: Yarn -----------------------------------------------------
+
+# yarn_root <dir> <workspaces JSON>
+yarn_root() {
+  jq -n --argjson workspaces "$2" '{name: "root", version: "1.0.0", private: true, workspaces: $workspaces}' >"$1/package.json"
+}
+
+test_yarn() {
+  local dir="$WORK/yarn"
+  mkdir -p "$dir"
+  (
+    cd "$dir"
+    yarn_root . '["packages/*", "tools/cli", "missing/*"]'
+    pkg packages/b
+    pkg packages/a
+    mkdir -p packages/no-manifest packages/node_modules/x
+    pkg packages/node_modules
+    pkg tools/cli
+    pkg packages/n '. + {private: true, workspaces: ["plugins/*"]}'
+    pkg packages/n/plugins/p
+  )
+  expect "yarn: mode with workspaces" "monorepo" "$(workspaces mode yarn "$dir")"
+  expect "yarn: order, nested workspaces, skipped directories" \
+    ". packages/a packages/b packages/n packages/n/plugins/p tools/cli" "$(workspaces list yarn "$dir")"
+
+  yarn_root "$dir" '{"packages": ["packages/*"]}'
+  expect "yarn: object form" ". packages/a packages/b packages/n packages/n/plugins/p" "$(workspaces list yarn "$dir")"
+
+  yarn_root "$dir" '[]'
+  expect "yarn: an empty workspaces field is a monorepo" "monorepo" "$(workspaces mode yarn "$dir")"
+
+  for pattern in 'packages/**' 'packages/*/x' '*' 'packages/{a,b}' '../other'; do
+    yarn_root "$dir" "[\"$pattern\"]"
+    expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern" list yarn "$dir"
+  done
+
+  # pnpm-workspace.yaml is not read for Yarn.
+  jq -n '{name: "root", version: "1.0.0"}' >"$dir/package.json"
+  printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
+  expect "yarn: no workspaces field is a single package" "single" "$(workspaces mode yarn "$dir")"
+  expect "yarn: a single package lists the root" "." "$(workspaces list yarn "$dir")"
+}
+
+# --- workspaces.sh: pnpm -----------------------------------------------------
+
+# pnpm_root <dir>: writes a root package.json that names pnpm.
+pnpm_root() {
+  jq -n '{name: "root", version: "1.0.0", private: true, packageManager: "pnpm@12.26.0"}' >"$1/package.json"
+}
+
+test_pnpm() {
+  local dir="$WORK/pnpm"
+  mkdir -p "$dir"
+  (
+    cd "$dir"
+    pnpm_root .
+    pkg packages/a
+    pkg packages/b
+    pkg packages/test
+    pkg packages/grp/x
+    pkg packages/grp/y
+    pkg packages/nested/deep/z
+    mkdir -p packages/no-manifest
+    pkg packages/node_modules/m
+    pkg packages/a/node_modules/m
+    pkg packages/.hidden
+    pkg tools/cli
+    pkg tools/other
+    pkg nested/x/test/y
+  )
+
+  # No pnpm-workspace.yaml.
+  expect "pnpm: no pnpm-workspace.yaml is a single package" "single" "$(workspaces mode pnpm "$dir")"
+  expect "pnpm: no pnpm-workspace.yaml lists the root" "." "$(workspaces list pnpm "$dir")"
+
+  printf 'packages:\n  - "packages/**"\n  - "!packages/grp/**"\n  - tools/cli\n  - "nested/**"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: mode with packages" "monorepo" "$(workspaces mode pnpm "$dir")"
+  expect "pnpm: ** includes nested packages, ! excludes, exact paths, no default ignores" \
+    ". nested/x/test/y packages/a packages/b packages/nested/deep/z packages/test tools/cli" \
+    "$(workspaces list pnpm "$dir")"
+
+  # A "!" pattern applies wherever it appears, before or after what it excludes.
+  printf 'packages:\n  - "!packages/b"\n  - "!**/test"\n  - "./packages/*"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: ! before the patterns it excludes, * is one level" ". packages/a" "$(workspaces list pnpm "$dir")"
+
+  printf 'packages:\n  - packages/*/\n  - packages/*\n  - "*/cli"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: duplicates, trailing slash, * in a leading segment" \
+    ". packages/a packages/b packages/test tools/cli" "$(workspaces list pnpm "$dir")"
+
+  printf 'packages:\n  - "**"\n  - "!packages/**"\n  - "!nested"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: ** at the root" ". nested/x/test/y tools/cli tools/other" "$(workspaces list pnpm "$dir")"
+
+  printf 'packages:\n  - packages/missing\n  - missing/*\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: patterns that match nothing" "monorepo ." "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
+
+  # A file without packages, or with an empty list, is a single package.
+  local content
+  for content in 'packages: []' 'catalog:\n  react: ^19.0.0' '' 'packages:'; do
+    printf '%b\n' "$content" >"$dir/pnpm-workspace.yaml"
+    expect "pnpm: $(printf '%q' "$content") is a single package" "single ." \
+      "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
+  done
+
+  # Packages' own workspaces fields are ignored.
+  printf 'packages:\n  - packages/a\n' >"$dir/pnpm-workspace.yaml"
+  pkg "$dir/packages/a" '. + {workspaces: ["plugins/*"]}'
+  pkg "$dir/packages/a/plugins/p"
+  expect "pnpm: packages' workspaces fields are ignored" ". packages/a" "$(workspaces list pnpm "$dir")"
+
+  local pattern
+  for pattern in '../other' 'packages/../x' '/abs' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' \
+    'packages/.*' 'packages//a' '!!packages/a'; do
+    printf 'packages:\n  - %s\n' "'$pattern'" >"$dir/pnpm-workspace.yaml"
+    expect_failure "pnpm: rejects $pattern" "Unsupported pattern" list pnpm "$dir"
+  done
+
+  printf 'packages: packages/*\n' >"$dir/pnpm-workspace.yaml"
+  expect_failure "pnpm: packages that is not a list fails" "Could not read the packages" mode pnpm "$dir"
+  printf 'packages:\n  - 1\n' >"$dir/pnpm-workspace.yaml"
+  expect_failure "pnpm: a pattern that is not a string fails" "Could not read the packages" list pnpm "$dir"
+
+  printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
+  jq '. + {workspaces: ["packages/*"]}' "$dir/package.json" >"$WORK/p" && mv "$WORK/p" "$dir/package.json"
+  expect_failure "pnpm: a workspaces field in package.json fails" "package.json has a workspaces field" mode pnpm "$dir"
+  pnpm_root "$dir"
+
+  mkdir "$dir/pnpm-workspace.yml"
+  expect_failure "pnpm: pnpm-workspace.yml fails" "not pnpm-workspace.yml" list pnpm "$dir"
+  rmdir "$dir/pnpm-workspace.yml"
+
+  pkg "$dir/packages/"$'bad\n::warning::x'
+  expect_failure "pnpm: a workspace path with a control character fails" "contains a control character" list pnpm "$dir"
+  rm -r "$dir/packages/"$'bad\n::warning::x'
+}
+
+test_pnpm_yq() {
+  local dir="$WORK/pnpm-yq"
+  mkdir -p "$dir/bin"
+  pnpm_root "$dir"
+  printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
+  printf '#!/usr/bin/env bash\necho "yq 3.4.3"\n' >"$dir/bin/yq"
+  chmod +x "$dir/bin/yq"
+  local actual
+  actual="$(PATH="$dir/bin:$PATH" workspaces mode pnpm "$dir")"
+  if [[ "$actual" == "FAIL: "*"not mikefarah yq v4"* ]]; then
+    pass "pnpm: a yq other than mikefarah yq v4 fails"
+  else
+    fail "pnpm: a yq other than mikefarah yq v4 fails" "$actual"
+  fi
+}
+
+test_usage() {
+  local dir="$WORK/usage"
+  mkdir -p "$dir"
+  pnpm_root "$dir"
+  expect_failure "an unsupported package manager fails" "Unsupported package manager 'npm'" list npm "$dir"
+  expect_failure "a root without package.json fails" "No package.json" list pnpm "$WORK/nonexistent"
+}
+
+if ! yq --version 2>/dev/null | grep -q 'mikefarah/yq.* version v\?4\.'; then
+  echo "These tests need mikefarah yq v4 on PATH." >&2
+  exit 1
+fi
+
 test_detect_package_manager
+test_yarn
+test_pnpm
+test_pnpm_yq
+test_usage
 
 count="$(wc -l <"$FAILURES" | tr -d ' ')"
 if ((count > 0)); then

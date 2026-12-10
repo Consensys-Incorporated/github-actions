@@ -6,9 +6,13 @@
 #
 # Usage:
 #   test/fixtures.sh                          run all tests
-#   test/fixtures.sh --prepare-workspace DIR  build the monorepo fixture in DIR
-#                                             and install the shims in DIR.shims
+#   test/fixtures.sh --prepare-workspace DIR [yarn|pnpm]
+#                                             build the Yarn (default) or pnpm
+#                                             monorepo fixture in DIR and
+#                                             install the shims in DIR.shims
 #                                             (for the action-level test)
+#
+# The pnpm tests need mikefarah yq v4 on PATH.
 
 set -euo pipefail
 
@@ -194,10 +198,35 @@ monorepo_fixture() {
   printf '%s\n' "@octo/c@1.0.0" "@octo/a@1.0.0" "@octo/b@1.0.0" >"$dir.existing-tags"
 }
 
+# The monorepo fixture as a pnpm workspace, released as the same packages and
+# tags: b moves to packages/nested/b, found by "packages/**"; packages/internal
+# is excluded with "!"; tools/cli, an exact path, is already tagged, and its
+# own workspaces field, which pnpm ignores, lists an untagged package.
+pnpm_monorepo_fixture() {
+  local dir="$1"
+  monorepo_fixture "$dir"
+  jq 'del(.workspaces) + {packageManager: "pnpm@12.26.0"}' package.json >p && mv p package.json
+  mkdir -p packages/nested
+  mv packages/b packages/nested/b
+  printf 'packages:\n  - "packages/**"\n  - "!packages/internal/**"\n  - tools/cli\n' >pnpm-workspace.yaml
+  pkg packages/internal/x @octo/x 1.0.0
+  pkg tools/cli @octo/cli 1.0.0 false '. + {workspaces: ["plugins/*"]}'
+  pkg tools/cli/plugins/p @octo/p 1.0.0
+  commit_changes
+  printf '%s\n' "@octo/c@1.0.0" "@octo/a@1.0.0" "@octo/b@1.0.0" "@octo/cli@1.0.0" >"$dir.existing-tags"
+}
+
 if [[ "${1:-}" == "--prepare-workspace" ]]; then
   dir="$2"
   install_shims "$dir.shims"
-  monorepo_fixture "$dir"
+  case "${3:-yarn}" in
+    yarn) monorepo_fixture "$dir" ;;
+    pnpm) pnpm_monorepo_fixture "$dir" ;;
+    *)
+      echo "Unknown fixture '$3'." >&2
+      exit 1
+      ;;
+  esac
   exit 0
 fi
 
@@ -356,47 +385,6 @@ EOF
   else
     pass "changelog_section: no prefix match"
   fi
-}
-
-# --- list_workspaces ---------------------------------------------------------
-
-test_list_workspaces() {
-  local dir="$WORK/workspaces" actual
-  mkdir -p "$dir"
-  (
-    cd "$dir"
-    root_manifest 1.0.0 '["packages/*", "tools/cli", "missing/*"]'
-    pkg packages/b b 1.0.0
-    pkg packages/a a 1.0.0
-    mkdir -p packages/no-manifest packages/node_modules/x
-    pkg packages/node_modules x 1.0.0
-    pkg tools/cli cli 1.0.0
-    pkg packages/n n 1.0.0 true '. + {workspaces: ["plugins/*"]}'
-    pkg packages/n/plugins/p p 1.0.0
-  )
-  actual="$(list_workspaces "$dir" | tr '\n' ' ')"
-  if [[ "$actual" == ". packages/a packages/b packages/n packages/n/plugins/p tools/cli " ]]; then
-    pass "list_workspaces: order, nested workspaces, skipped directories"
-  else
-    fail "list_workspaces: order" "$actual"
-  fi
-
-  (cd "$dir" && root_manifest 1.0.0 '{"packages": ["packages/*"]}')
-  actual="$(list_workspaces "$dir" | tr '\n' ' ')"
-  if [[ "$actual" == ". packages/a packages/b packages/n packages/n/plugins/p " ]]; then
-    pass "list_workspaces: object form"
-  else
-    fail "list_workspaces: object form" "$actual"
-  fi
-
-  for pattern in 'packages/**' 'packages/*/x' '*' 'packages/{a,b}' '../other'; do
-    (cd "$dir" && root_manifest 1.0.0 "[\"$pattern\"]")
-    if list_workspaces "$dir" >/dev/null 2>&1; then
-      fail "list_workspaces: rejects $pattern"
-    else
-      pass "list_workspaces: rejects $pattern"
-    fi
-  done
 }
 
 # --- prepare-release.sh and create-release.sh --------------------------------
@@ -988,9 +976,127 @@ test_polyrepo() {
   expect_prepare_failure "polyrepo: missing section fails" "CHANGELOG.md has no section for 1.2.0"
 }
 
+# --- pnpm --------------------------------------------------------------------
+
+test_pnpm_monorepo() {
+  local dir="$WORK/pnpm-monorepo"
+  (pnpm_monorepo_fixture "$dir")
+  run_prepare "$dir" "$dir.existing-tags"
+  if ((PREPARE_STATUS != 0)); then
+    fail "pnpm monorepo: prepare succeeds" "$PREPARE_LOG"
+    return
+  fi
+  pass "pnpm monorepo: prepare succeeds"
+
+  local packages
+  packages="$(cat "$dir.out/release/packages.tsv")"
+  if [[ "$packages" == $'@octo/a\tpackages/a\t1.1.0\n@octo/b\tpackages/nested/b\t2.0.0' ]] &&
+    grep -qx 'mode=monorepo' "$dir.out/github_output" &&
+    grep -qxF 'Packages in pnpm-workspace.yaml: monorepo release.' <<<"$PREPARE_LOG"; then
+    pass "pnpm monorepo: packages from pnpm-workspace.yaml, with ** and !"
+  else
+    fail "pnpm monorepo: released packages" "$packages" "$PREPARE_LOG"
+  fi
+
+  if grep -q 'git/ref/tags/@octo/x@\|git/ref/tags/@octo/p@' "$dir.out/shim.log"; then
+    fail "pnpm monorepo: excluded packages and package workspaces fields are ignored" "$(cat "$dir.out/shim.log")"
+  else
+    pass "pnpm monorepo: excluded packages and package workspaces fields are ignored"
+  fi
+
+  run_create "$dir" monorepo 3.0.0
+  if ((CREATE_STATUS == 0)) &&
+    grep -qxF "git push https://x-access-token:token@github.com/octo/repo.git refs/tags/@octo/a@1.1.0 refs/tags/@octo/b@2.0.0" "$dir.out/shim.log"; then
+    pass "pnpm monorepo: release created, tags pushed"
+  else
+    fail "pnpm monorepo: create" "status $CREATE_STATUS" "$CREATE_LOG" "$(cat "$dir.out/shim.log")"
+  fi
+
+  # A root CHANGELOG.md with a section for the root version does not make it
+  # a single-package release.
+  dir="$WORK/pnpm-root-changelog"
+  (pnpm_monorepo_fixture "$dir" && changelog CHANGELOG.md 3.0.0 '- Root notes' && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  if ((PREPARE_STATUS == 0)) && grep -qx 'mode=monorepo' "$dir.out/github_output" &&
+    [[ "$(cut -f1 "$dir.out/release/packages.tsv" | tr '\n' ' ')" == "@octo/a @octo/b " ]] &&
+    ! grep -q 'Root notes' "$dir.out/release/notes.md"; then
+    pass "pnpm monorepo with a root CHANGELOG.md is not released as a single package"
+  else
+    fail "pnpm monorepo with a root CHANGELOG.md" "status $PREPARE_STATUS" "$PREPARE_LOG" "$(cat "$dir.out/github_output")"
+  fi
+}
+
+test_pnpm_errors() {
+  local dir
+
+  dir="$WORK/pnpm-workspaces-field"
+  (pnpm_monorepo_fixture "$dir" && jq '. + {workspaces: ["packages/*"]}' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "pnpm: a workspaces field in package.json fails" "package.json has a workspaces field, which pnpm ignores"
+
+  dir="$WORK/pnpm-no-config"
+  (pnpm_monorepo_fixture "$dir" && rm release.config.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "pnpm monorepo without release.config.json fails" "release.config.json not found"
+
+  dir="$WORK/pnpm-unsupported-pattern"
+  (pnpm_monorepo_fixture "$dir" && printf 'packages:\n  - "packages/{a,b}"\n' >pnpm-workspace.yaml && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "pnpm: unsupported pattern fails" "Unsupported pattern 'packages/{a,b}'"
+}
+
+# The scripts read pnpm-workspace.yaml from the working tree, so it must be
+# committed, unchanged.
+test_pnpm_uncommitted() {
+  local dir
+
+  dir="$WORK/pnpm-uncommitted-workspace-file"
+  (pnpm_monorepo_fixture "$dir" && printf 'packages:\n  - "packages/*"\n' >pnpm-workspace.yaml)
+  expect_uncommitted_failure "pnpm: uncommitted pnpm-workspace.yaml fails" "$dir" \
+    "pnpm-workspace.yaml has uncommitted changes."
+
+  dir="$WORK/pnpm-deleted-workspace-file"
+  (pnpm_monorepo_fixture "$dir" && rm pnpm-workspace.yaml)
+  expect_uncommitted_failure "pnpm: pnpm-workspace.yaml missing from the working tree fails" "$dir" \
+    "pnpm-workspace.yaml has uncommitted changes."
+
+  dir="$WORK/pnpm-untracked-workspace-file"
+  (pnpm_monorepo_fixture "$dir" && mv pnpm-workspace.yaml "$dir.yaml" && commit_changes && mv "$dir.yaml" pnpm-workspace.yaml)
+  expect_uncommitted_failure "pnpm: pnpm-workspace.yaml not committed fails" "$dir" \
+    "pnpm-workspace.yaml is not a file committed at HEAD."
+}
+
+# A pnpm project with no pnpm-workspace.yaml, or one without packages, is a
+# single package.
+test_pnpm_single() {
+  local dir content name i=0
+  for content in '' 'packages: []' 'catalog:\n  react: ^19.0.0'; do
+    i=$((i + 1))
+    dir="$WORK/pnpm-single-$i"
+    name="pnpm single package: $(printf '%q' "${content:-no pnpm-workspace.yaml}")"
+    mkdir -p "$dir"
+    (
+      cd "$dir"
+      jq -n '{name: "@octo/single", version: "1.2.0", packageManager: "pnpm@12.26.0", repository: {url: "https://github.com/octo/repo"}}' >package.json
+      changelog CHANGELOG.md 1.2.0 '- New thing' 1.1.0 '- Old thing'
+      if [[ -n "$content" ]]; then
+        printf '%b\n' "$content" >pnpm-workspace.yaml
+      fi
+      commit_all
+    )
+    : >"$dir.existing-tags"
+    run_prepare "$dir" "$dir.existing-tags"
+    if ((PREPARE_STATUS == 0)) && grep -qx 'mode=polyrepo' "$dir.out/github_output" &&
+      [[ "$(cat "$dir.out/release/notes.md")" == $'### Added\n\n- New thing' ]]; then
+      pass "$name"
+    else
+      fail "$name" "status $PREPARE_STATUS" "$PREPARE_LOG"
+    fi
+  done
+}
+
 test_bash_version
 test_changelog_section
-test_list_workspaces
 test_monorepo
 test_missing_section
 test_nothing_to_release
@@ -1006,6 +1112,10 @@ test_rerun_conflicts
 test_release_tag
 test_release_lookup_error
 test_polyrepo
+test_pnpm_monorepo
+test_pnpm_errors
+test_pnpm_uncommitted
+test_pnpm_single
 
 count="$(wc -l <"$FAILURES" | tr -d ' ')"
 if ((count > 0)); then
