@@ -286,6 +286,23 @@ function isDeletedSinceBase(repoPath: string, filePath: string, baseRef: string)
 }
 
 /**
+ * Whether a file exists in the checkout (the pull request head). Does not
+ * follow a symbolic link, and reads nothing.
+ *
+ * @param repoPath - The repository.
+ * @param filePath - Path relative to the repository.
+ * @returns True if the path exists.
+ */
+async function existsAtHead(repoPath: string, filePath: string): Promise<boolean> {
+  try {
+    await fs.lstat(path.join(repoPath, filePath));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Reads a package's visibility from its package.json.
  *
  * @param repoPath - The repository.
@@ -402,28 +419,39 @@ async function getChangedPackages(
       continue;
     }
 
-    const packageDir = getPackageDir(file, packageDirs);
-    if (packageDir === null) {
-      continue;
-    }
-
-    let visibility = visibilityCache.get(packageDir);
-    if (visibility === undefined) {
-      const packageJsonPath = path.join(packageDir, 'package.json');
-      visibility = await getPackageVisibility(repoPath, packageJsonPath);
-      if (visibility === 'missing') {
-        // Every package directory has a package.json at HEAD or in the diff,
-        // so a missing one was deleted, unless it is a link to nothing.
-        if (!isDeletedSinceBase(repoPath, packageJsonPath, baseRef)) {
-          throw new Error(
-            `${file} is in ${packageDir}, whose package.json can't be read and is not deleted by the pull request.`,
-          );
+    let packageDir = getPackageDir(file, packageDirs);
+    let visibility: 'missing' | 'private' | 'public' | undefined;
+    while (packageDir !== null) {
+      visibility = visibilityCache.get(packageDir);
+      if (visibility === undefined) {
+        const packageJsonPath = path.join(packageDir, 'package.json');
+        visibility = await getPackageVisibility(repoPath, packageJsonPath);
+        if (visibility === 'missing') {
+          // Every package directory has a package.json at HEAD or in the
+          // diff, so a missing one was deleted, unless it is a link to
+          // nothing.
+          if (!isDeletedSinceBase(repoPath, packageJsonPath, baseRef)) {
+            throw new Error(
+              `${file} is in ${packageDir}, whose package.json can't be read and is not deleted by the pull request.`,
+            );
+          }
+          console.log(`Skipping ${packageDir}: its package.json was deleted`);
         }
-        console.log(`Skipping ${packageDir}: its package.json was deleted`);
+        visibilityCache.set(packageDir, visibility);
       }
-      visibilityCache.set(packageDir, visibility);
+      // A file that is still there after its package's package.json was
+      // deleted (a nested package folded into the one around it) belongs to
+      // the enclosing package, if any.
+      if (visibility !== 'missing' || !(await existsAtHead(repoPath, file))) {
+        break;
+      }
+      const deletedDir = packageDir;
+      packageDir = getPackageDir(
+        file,
+        packageDirs.filter((dir) => dir.length < deletedDir.length),
+      );
     }
-    if (visibility !== 'public') {
+    if (packageDir === null || visibility !== 'public') {
       continue;
     }
 
@@ -500,25 +528,37 @@ async function main(argv: string[]): Promise<void> {
 
   const workspacePatterns = await getWorkspacePatterns(fullRepoPath);
 
-  if (workspacePatterns.length === 0) {
+  const checkSinglePackage = async (): Promise<void> => {
     console.log('Running in single-repo mode - checking changelog for the entire repository...');
     await checkChangelogFile({ repoPath: fullRepoPath, changelogPath: 'CHANGELOG.md', prNumber });
     console.log('CHANGELOG.md has been correctly updated.');
+  };
+
+  if (workspacePatterns.length === 0) {
+    await checkSinglePackage();
+    return;
+  }
+
+  const changedFiles = getChangedFiles(fullRepoPath, baseRef);
+  const packageDirs = findWorkspacePackages(
+    workspacePatterns,
+    getPackageJsonPaths(fullRepoPath, changedFiles),
+  );
+  // The root is never a workspace package here, so patterns that match only
+  // the root (`packages: ['.']`) or nothing leave a single package.
+  if (packageDirs.length === 0) {
+    console.log('The workspace patterns match no package other than the root.');
+    await checkSinglePackage();
     return;
   }
 
   console.log('Running in monorepo mode - checking changelogs for changed packages...');
 
-  const changedFiles = getChangedFiles(fullRepoPath, baseRef);
   if (changedFiles.length === 0) {
     console.log('No changed files found. Exiting successfully.');
     return;
   }
 
-  const packageDirs = findWorkspacePackages(
-    workspacePatterns,
-    getPackageJsonPaths(fullRepoPath, changedFiles),
-  );
   const changedPackages = await getChangedPackages(
     changedFiles,
     packageDirs,

@@ -87,38 +87,48 @@ export function getPnpmWorkspacePatterns(content: string): string[] {
 }
 
 /**
- * Normalizes a pattern: drops a leading `./` and trailing slashes.
+ * Turns a directory pattern into a pattern for the package.json in those
+ * directories, as pnpm does, so that a trailing `**` also matches zero
+ * segments (`apps/*` + `/**` matches `apps/web`). A leading `./` and trailing
+ * slashes are dropped; a pattern that is then empty or `.` names the root.
  *
  * @param pattern - The pattern, without a leading `!`.
- * @returns The normalized pattern.
+ * @returns The package.json pattern.
  */
-function normalizePattern(pattern: string): string {
-  return pattern.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
+function toManifestPattern(pattern: string): string {
+  const dir = pattern.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
+  return dir === '' || dir === '.' ? 'package.json' : `${dir}/package.json`;
 }
 
 /**
  * Builds a matcher for workspace package directories. A directory matches if
  * any pattern without a leading `!` matches it and no pattern with one does,
- * wherever the `!` pattern is in the list. `**` matches any number of path
- * segments, and a pattern without wildcards matches only that directory.
+ * wherever the `!` pattern is in the list. Like pnpm, a pattern is matched
+ * against `<directory>/package.json` with `/package.json` appended to the
+ * pattern: `*` matches one path segment, `**` any number (including none), and
+ * a pattern without wildcards matches only that directory.
  *
  * @param patterns - The workspace patterns.
  * @returns A function that tells whether a directory, relative to the
- * repository root and without a trailing slash, is a workspace package.
+ * repository root and without a trailing slash (`.` for the root), is a
+ * workspace package.
  */
 export function createWorkspaceMatcher(patterns: string[]): (dir: string) => boolean {
   const include: string[] = [];
   const exclude: string[] = [];
   for (const pattern of patterns) {
     if (pattern.startsWith('!')) {
-      exclude.push(normalizePattern(pattern.slice(1)));
+      exclude.push(toManifestPattern(pattern.slice(1)));
     } else {
-      include.push(normalizePattern(pattern));
+      include.push(toManifestPattern(pattern));
     }
   }
   const isIncluded = include.length > 0 ? picomatch(include) : () => false;
   const isExcluded = exclude.length > 0 ? picomatch(exclude) : () => false;
-  return (dir) => isIncluded(dir) && !isExcluded(dir);
+  return (dir) => {
+    const manifest = dir === '.' ? 'package.json' : `${dir}/package.json`;
+    return isIncluded(manifest) && !isExcluded(manifest);
+  };
 }
 
 /**

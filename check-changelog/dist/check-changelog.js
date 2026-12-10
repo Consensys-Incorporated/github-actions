@@ -12163,22 +12163,26 @@ function getPnpmWorkspacePatterns(content) {
   }
   return toPatterns(packages, "The packages key in pnpm-workspace.yaml");
 }
-function normalizePattern(pattern) {
-  return pattern.replace(/^(?:\.\/)+/u, "").replace(/\/+$/u, "");
+function toManifestPattern(pattern) {
+  const dir = pattern.replace(/^(?:\.\/)+/u, "").replace(/\/+$/u, "");
+  return dir === "" || dir === "." ? "package.json" : `${dir}/package.json`;
 }
 function createWorkspaceMatcher(patterns) {
   const include = [];
   const exclude = [];
   for (const pattern of patterns) {
     if (pattern.startsWith("!")) {
-      exclude.push(normalizePattern(pattern.slice(1)));
+      exclude.push(toManifestPattern(pattern.slice(1)));
     } else {
-      include.push(normalizePattern(pattern));
+      include.push(toManifestPattern(pattern));
     }
   }
   const isIncluded = include.length > 0 ? (0, import_picomatch.default)(include) : () => false;
   const isExcluded = exclude.length > 0 ? (0, import_picomatch.default)(exclude) : () => false;
-  return (dir) => isIncluded(dir) && !isExcluded(dir);
+  return (dir) => {
+    const manifest = dir === "." ? "package.json" : `${dir}/package.json`;
+    return isIncluded(manifest) && !isExcluded(manifest);
+  };
 }
 function findWorkspacePackages(patterns, packageJsonPaths) {
   const isWorkspace = createWorkspaceMatcher(patterns);
@@ -12334,6 +12338,14 @@ function isDeletedSinceBase(repoPath, filePath, baseRef) {
   ]);
   return output !== "";
 }
+async function existsAtHead(repoPath, filePath) {
+  try {
+    await fs.lstat(path2.join(repoPath, filePath));
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function getPackageVisibility(repoPath, packageJsonPath) {
   try {
     const content = await readRepoFile(repoPath, packageJsonPath);
@@ -12399,25 +12411,33 @@ async function getChangedPackages(files, packageDirs, repoPath, baseRef) {
     if (file.startsWith(".github/workflows/")) {
       continue;
     }
-    const packageDir = getPackageDir(file, packageDirs);
-    if (packageDir === null) {
-      continue;
-    }
-    let visibility = visibilityCache.get(packageDir);
-    if (visibility === void 0) {
-      const packageJsonPath = path2.join(packageDir, "package.json");
-      visibility = await getPackageVisibility(repoPath, packageJsonPath);
-      if (visibility === "missing") {
-        if (!isDeletedSinceBase(repoPath, packageJsonPath, baseRef)) {
-          throw new Error(
-            `${file} is in ${packageDir}, whose package.json can't be read and is not deleted by the pull request.`
-          );
+    let packageDir = getPackageDir(file, packageDirs);
+    let visibility;
+    while (packageDir !== null) {
+      visibility = visibilityCache.get(packageDir);
+      if (visibility === void 0) {
+        const packageJsonPath = path2.join(packageDir, "package.json");
+        visibility = await getPackageVisibility(repoPath, packageJsonPath);
+        if (visibility === "missing") {
+          if (!isDeletedSinceBase(repoPath, packageJsonPath, baseRef)) {
+            throw new Error(
+              `${file} is in ${packageDir}, whose package.json can't be read and is not deleted by the pull request.`
+            );
+          }
+          console.log(`Skipping ${packageDir}: its package.json was deleted`);
         }
-        console.log(`Skipping ${packageDir}: its package.json was deleted`);
+        visibilityCache.set(packageDir, visibility);
       }
-      visibilityCache.set(packageDir, visibility);
+      if (visibility !== "missing" || !await existsAtHead(repoPath, file)) {
+        break;
+      }
+      const deletedDir = packageDir;
+      packageDir = getPackageDir(
+        file,
+        packageDirs.filter((dir) => dir.length < deletedDir.length)
+      );
     }
-    if (visibility !== "public") {
+    if (packageDir === null || visibility !== "public") {
       continue;
     }
     if (file.match(/\.(test|spec)\./u) || file.includes("__tests__/") || file.includes("/docs/") || file.endsWith("CHANGELOG.md") || LOCKFILE_NAMES.has(path2.posix.basename(file))) {
@@ -12473,22 +12493,30 @@ async function main(argv) {
     throw new Error(`Repository path not found: ${fullRepoPath}`);
   }
   const workspacePatterns = await getWorkspacePatterns(fullRepoPath);
-  if (workspacePatterns.length === 0) {
+  const checkSinglePackage = async () => {
     console.log("Running in single-repo mode - checking changelog for the entire repository...");
     await checkChangelogFile({ repoPath: fullRepoPath, changelogPath: "CHANGELOG.md", prNumber });
     console.log("CHANGELOG.md has been correctly updated.");
+  };
+  if (workspacePatterns.length === 0) {
+    await checkSinglePackage();
     return;
   }
-  console.log("Running in monorepo mode - checking changelogs for changed packages...");
   const changedFiles = getChangedFiles(fullRepoPath, baseRef);
-  if (changedFiles.length === 0) {
-    console.log("No changed files found. Exiting successfully.");
-    return;
-  }
   const packageDirs = findWorkspacePackages(
     workspacePatterns,
     getPackageJsonPaths(fullRepoPath, changedFiles)
   );
+  if (packageDirs.length === 0) {
+    console.log("The workspace patterns match no package other than the root.");
+    await checkSinglePackage();
+    return;
+  }
+  console.log("Running in monorepo mode - checking changelogs for changed packages...");
+  if (changedFiles.length === 0) {
+    console.log("No changed files found. Exiting successfully.");
+    return;
+  }
   const changedPackages = await getChangedPackages(
     changedFiles,
     packageDirs,

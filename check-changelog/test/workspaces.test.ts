@@ -154,6 +154,21 @@ describe('createWorkspaceMatcher', () => {
     assert.equal(matches('packages/x'), false);
   });
 
+  it('lets a trailing ** match zero segments, as pnpm does', () => {
+    assert.equal(createWorkspaceMatcher(['apps/*/**'])('apps/web'), true);
+    assert.equal(createWorkspaceMatcher(['apps/*/**'])('apps/web/inner'), true);
+    const matches = createWorkspaceMatcher(['packages/**', '!packages/*/**']);
+    assert.equal(matches('packages/a'), false);
+    assert.equal(matches('packages/a/b'), false);
+  });
+
+  it('treats a pattern that is empty after normalizing as the root', () => {
+    const matches = createWorkspaceMatcher(['./', '.', 'packages/*', '!']);
+    assert.equal(matches('packages/a'), true);
+    assert.equal(matches('.'), false);
+    assert.equal(createWorkspaceMatcher(['.'])('.'), true);
+  });
+
   it('matches nothing with only ! patterns', () => {
     assert.equal(createWorkspaceMatcher(['!packages/x'])('packages/a'), false);
   });

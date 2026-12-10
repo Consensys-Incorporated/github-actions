@@ -63,21 +63,27 @@ the check. The workspace patterns come from:
   object form (`"workspaces": {"packages": [...]}`) is not read, so such a repository is checked
   as a single package.
 
-**Monorepo** (at least one workspace pattern):
+**Monorepo** (the workspace patterns match at least one package):
 
 - The workspace packages are the directories that have a `package.json` at the pull request head
   (or one the pull request deletes) and that the patterns match. The repository root and
   directories under `node_modules/` are never packages. pnpm's other manifest formats,
   `package.yaml` and `package.json5`, are not read.
-  - `*` matches one path segment and `**` any number, so `packages/**` includes nested packages
-    such as `packages/group/foo`. A pattern without wildcards, such as `tools/cli`, matches only
-    that directory. Wildcards don't match names that start with `.`.
+  - As in pnpm, each pattern is matched against `<directory>/package.json`, with `/package.json`
+    appended to the pattern. `*` matches one path segment and `**` any number, including none, so
+    `packages/**` includes nested packages such as `packages/group/foo`, and `apps/*/**` includes
+    `apps/web`. A pattern without wildcards, such as `tools/cli`, matches only that directory.
+    Wildcards don't match names that start with `.`.
+  - With `**`, every committed `package.json` below a package is a package of its own, test
+    fixtures included, as in pnpm. Exclude such directories with a `!` pattern.
   - A pattern that starts with `!` excludes the directories it matches, wherever it is in the
     list. `!packages/group/**` excludes `packages/group` and everything below it.
   - No directory is excluded by default: `packages/*` matches `packages/test`.
 - Each changed file belongs to the deepest package that contains it: with packages at
   `packages/group` and `packages/group/foo`, a change in `packages/group/foo` needs an entry only
-  in `packages/group/foo/CHANGELOG.md`.
+  in `packages/group/foo/CHANGELOG.md`. If the pull request deletes
+  `packages/group/foo/package.json` but files remain there, those files belong to
+  `packages/group`.
 - Ignored: files under `.github/workflows/`, files outside any package, private packages, packages
   whose `package.json` the pull request deletes, `*.test.*` and `*.spec.*` files, `__tests__/` and
   `/docs/` paths, `CHANGELOG.md` files, and lockfiles (`pnpm-lock.yaml`, `yarn.lock` and
@@ -89,8 +95,9 @@ the check. The workspace patterns come from:
   version is checked instead of `Unreleased`; that section must exist.
 - Every changed package is checked and every failure reported.
 
-**Single package** (no workspace patterns): the root `CHANGELOG.md`'s `Unreleased` section must
-link the pull request.
+**Single package** (no workspace patterns, or patterns that match no package other than the root,
+such as `packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull
+request.
 
 The pattern rules follow pnpm's. Yarn's are the same (checked against the source of Yarn 4.19),
 except for one case: Yarn doesn't search a directory that a `!` pattern excludes when the

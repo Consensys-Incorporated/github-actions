@@ -425,6 +425,26 @@ case_pnpm_no_workspace_file() {
   expect pass "pnpm: no pnpm-workspace.yaml" "single-repo mode"
 }
 
+case_pnpm_root_only_packages() {
+  pnpm_monorepo "$WORK/pnpm-root-only-packages" "packages: ['.']"
+  echo "x" >index.js
+  commit
+  expect fail "pnpm: packages lists only the root, without entry" \
+    "match no package other than the root" "single-repo mode" '"Unreleased" section'
+}
+
+# Deleting a nested package's package.json folds its files into the enclosing
+# package, so a file still there counts as a change to that package.
+case_pnpm_nested_package_folded() {
+  pnpm_monorepo "$WORK/pnpm-nested-package-folded" "$PNPM_WORKSPACE"
+  git rm -q packages/group/inner/package.json packages/group/inner/CHANGELOG.md
+  echo "export const y = 2;" >>packages/group/inner/src/index.ts
+  commit
+  expect fail "pnpm: nested package folded into the enclosing one, without entry" \
+    "Skipping packages/group/inner: its package.json was deleted" \
+    "Changelog check failed for package packages/group"
+}
+
 case_pnpm_single_without_entry() {
   pnpm_monorepo "$WORK/pnpm-single-without-entry" "catalog: {}"
   echo "x" >index.js

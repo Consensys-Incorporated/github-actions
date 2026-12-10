@@ -10,7 +10,7 @@
 import { build } from 'esbuild';
 import type { Plugin } from 'esbuild';
 import fs from 'node:fs/promises';
-import { builtinModules } from 'node:module';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,13 +44,12 @@ const parseChangelogOnly: Plugin = {
 const builtinRequires: Plugin = {
   name: 'builtin-requires',
   setup(pluginBuild) {
-    const builtins = new Set(builtinModules.map((name) => name.replace(/^node:/u, '')));
     pluginBuild.onResolve({ filter: /.*/ }, (args) => {
-      const name = args.path.replace(/^node:/u, '');
-      if (args.kind !== 'require-call' || !builtins.has(name)) {
+      // isBuiltin accepts `node:test` but not `test`, like require() itself.
+      if (args.kind !== 'require-call' || !isBuiltin(args.path)) {
         return undefined;
       }
-      return { path: name, namespace: 'node-builtin' };
+      return { path: args.path.replace(/^node:/u, ''), namespace: 'node-builtin' };
     });
     pluginBuild.onLoad({ filter: /.*/, namespace: 'node-builtin' }, (args) => ({
       contents: `export * from 'node:${args.path}';\nexport { default } from 'node:${args.path}';\n`,
