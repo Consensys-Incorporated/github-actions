@@ -13,8 +13,17 @@ that has already checked out the release commit and restored its build output.
   published version.
 - The repository cannot run code while publishing.
 
-Requires Yarn 4.16 or later. The dry run's `pkdiff` report needs npm 7 or later (Node 16 and
-later).
+Supports Yarn and pnpm projects, by the root `package.json`'s `packageManager` field:
+
+- Yarn 4.16 or later.
+- pnpm 11.28.13 or later 11.x, or 12.7.0 or later (see `PNPM_MINIMUM_VERSIONS` in
+  [`scripts/pnpm.sh`](scripts/pnpm.sh) for why). A `pnpm-workspace.yaml` needs
+  [mikefarah yq](https://github.com/mikefarah/yq) v4, which GitHub-hosted runners provide. With
+  `dry-run: false`, npm 11.15.0 or later stages the packages: the runner's npm if it is new enough
+  (Node.js 24.18.0 and later), otherwise the action installs the npm pinned in
+  [`npm-cli/package-lock.json`](npm-cli/package-lock.json).
+
+The dry run's `pkdiff` report needs npm 7 or later (Node 16 and later).
 
 Ported from [`MetaMask/action-npm-publish`](https://github.com/MetaMask/action-npm-publish) v7
 (MIT; see [NOTICE](NOTICE)), with the OIDC-only publishing of its v8.
@@ -64,9 +73,11 @@ jobs:
 - Nothing from the repository may run in the publish job before this action. Code that runs
   earlier can make the action's steps run it again, through `$GITHUB_PATH` (which the action can't
   undo), the Corepack cache, or files left in the checkout. Hence `skip-install: true`:
-  `yarn install` would run Yarn plugins and allowed dependency scripts with OIDC available.
+  `yarn install` would run Yarn plugins and allowed dependency scripts, and `pnpm install` the
+  pnpmfile, config dependencies and allowed dependency scripts, with OIDC available.
 - Build in another job and restore the build output as an artifact. Packing and publishing need
-  only the committed `yarn.lock`, not `node_modules`.
+  only the committed `yarn.lock` (Yarn) or the manifests and `pnpm-workspace.yaml` (pnpm), not
+  `node_modules`.
 
 ## Inputs
 
@@ -86,7 +97,7 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
 
 ## Behavior
 
-1. **Sanitize** (`scripts/sanitize.sh`), before any Yarn command:
+1. **Sanitize** (`scripts/sanitize.sh`), before any Yarn or pnpm command. For Yarn:
    - ignore the repository's Yarn configuration, `yarnPath`, plugins, `YARN_*` variables and
      `.corepack.env`, delete `~/.yarnrc.yml`, and use a minimal generated configuration for the
      action's Yarn steps (`enableScripts: false`, the npm registry only, no plugins);
@@ -94,19 +105,44 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
      workspace other than the root sets `packageManager` or `devEngines.packageManager`;
    - delete `prepublish`, `prepublishOnly`, `prepack` and `postpack` scripts from every
      workspace, so they don't run.
+
+   For pnpm, on the packages that `pnpm-workspace.yaml` lists (as
+   [`shared/scripts/workspaces.sh`](../shared/scripts/workspaces.sh) reads it, like
+   `npm-publish-release`), or the root alone:
+   - fail if a public package's `.npmrc`, or the root's, sets the package's scope's registry to
+     another registry than `https://registry.npmjs.org`, then delete those `.npmrc` files (a
+     `registry` without a scope is an install mirror, and is ignored);
+   - rewrite `pnpm-workspace.yaml` with only `packages`, `catalog` and `catalogs`, dropping every
+     setting, such as config dependencies and pnpmfiles;
+   - fail if a public package's `publishConfig` sets another registry (`registry` or
+     `@<scope>:registry`), a `//<host>/:` setting, or `directory`, or if a package other than the
+     root sets `packageManager` or `devEngines.packageManager`;
+   - delete `prepublish`, `prepublishOnly`, `prepack`, `postpack`, `prepare`, `publish` and
+     `postpublish` scripts from every package.
 2. **Find the release pull request**: log the pull request that merged the commit. This is a
    separate step so that the Publish step doesn't hold the job's `GITHUB_TOKEN`.
 3. **Publish** (`scripts/main.sh`, `publish.sh`):
-   - Require Yarn ≥ 4.16.
+   - Require Yarn ≥ 4.16, or pnpm 11.28.13 or later 11.x, or 12.7.0 or later, as the root's
+     `packageManager` names it.
    - Find the public workspaces whose `name@version` is not on npm, skipping `0.0.0`. In a
-     single-package repository, that is the root unless it's private.
+     single-package repository (no `workspaces` field for Yarn; no `packages` in
+     `pnpm-workspace.yaml` for pnpm), that is the root unless it's private.
    - If any of them has no version on npm at all, fail before publishing or packing anything,
      listing every such package. This applies to `dry-run: true` too.
-   - With `dry-run: false`, fail if OIDC isn't available.
-   - For each package, in `yarn workspaces list` order, run `scripts/publish.sh` in its
-     directory, stopping at the first failure. It runs the root's Yarn version as
-     `corepack yarn@<version>`: with `dry-run: true` it packs; with `dry-run: false` it runs
-     `yarn npm publish --tag <tag> --staged`, plus `--provenance` for a public repository.
+   - With `dry-run: false`, fail if OIDC isn't available, and for pnpm, find npm 11.15.0 or later
+     (`scripts/staging-npm.sh`).
+   - For each package, in `yarn workspaces list` or `workspaces.sh` order, run
+     `scripts/publish.sh` in its directory, stopping at the first failure.
+   - Yarn: it runs the root's Yarn version as `corepack yarn@<version>`. With `dry-run: true` it
+     packs; with `dry-run: false` it runs `yarn npm publish --tag <tag> --staged`, plus
+     `--provenance` for a public repository.
+   - pnpm: it packs with the root's pnpm version, as
+     `corepack pnpm@<version> pack --ignore-scripts --ignore-pnpmfile --json`, which replaces
+     `workspace:` and `catalog:` ranges with versions, and fails unless the tarball has the
+     package's name and version and no such range left. With `dry-run: false`,
+     `scripts/stage-publish.sh` publishes the tarball with
+     `npm stage publish --tag <tag> --ignore-scripts`, plus `--provenance` for a public
+     repository.
    - Fail on an npm lookup error other than "not found", a package name that isn't a valid npm
      name, a version that isn't a strict semantic version (`v1.2.3` fails), or a workspace location
      with a control character.
@@ -115,8 +151,9 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    and upload the tarballs and reports as the `npm-publish-dry-run-<sha>` artifact.
 
 On a reused (self-hosted) runner, the Sanitize step's changes outlast the job: it doesn't restore
-`~/.yarnrc.yml` or the lifecycle scripts it removed from the checkout's manifests, or remove the
-generated `.yarnrc-<random>.yml` from the checkout's parent directory.
+`~/.yarnrc.yml`, the lifecycle scripts it removed from the checkout's manifests, or the `.npmrc`
+files and `pnpm-workspace.yaml` settings it removed, or remove the generated `.yarnrc-<random>.yml`
+from the checkout's parent directory.
 
 ## New packages
 
@@ -179,8 +216,8 @@ Each package's trusted publisher is configured on npm as GitHub Actions with:
   both workflows must grant `id-token: write`;
 - the publish job's environment (for example `npm-publish`), if it has one.
 
-The action publishes staged (`yarn npm publish --staged`), which a trusted publisher always
-allows, so the trusted publisher's other allowed actions can stay off.
+The action publishes staged (`yarn npm publish --staged`, or `npm stage publish` for pnpm), which
+a trusted publisher always allows, so the trusted publisher's other allowed actions can stay off.
 
 To configure it, run this from a workstation with npm 11.15.0 or later, logged in to npm
 (`npm login`) as a user who can change the packages' settings, with two-factor authentication
@@ -227,6 +264,16 @@ after a maintainer of the package approves it with two-factor authentication:
   Yarn plugins, `yarnPath`, lifecycle scripts, `YARN_*` overrides, `.corepack.env`, package bins or
   a Yarn named by a workspace, and no `BASH_ENV` or `ENV` from earlier steps (the runner refuses
   `NODE_OPTIONS` from `$GITHUB_ENV`).
+- For pnpm, no pnpmfile (the repository's, or one a setting or variable names), config dependency,
+  lifecycle script, or pnpm named by a package runs. pnpm runs with a new, empty home directory and
+  an environment with only `PATH`, Corepack's variables, `CI`, locale, certificate and proxy
+  variables: not the job's `PNPM_CONFIG_*`, `npm_config_*` (including names bash can't unset, such
+  as `npm_config_@scope:registry`) or `NODE_OPTIONS`.
+- npm, which stages pnpm packages, runs with an empty environment apart from `PATH`, a private
+  `HOME` and the variables its OIDC and provenance read, with empty user and global configuration
+  files, from a private directory outside the checkout, with the registry and the package scope's
+  registry on the command line. An npm older than 11.15.0 is replaced by the one pinned, with its
+  integrity hash, in `npm-cli/package-lock.json`, installed without install scripts.
 - Packages are published to, and looked up at, only `https://registry.npmjs.org`. `pkdiff` and its
   dependencies are installed from there too, at the versions and integrity hashes in
   `pkdiff/package-lock.json`, without install scripts.
@@ -234,7 +281,7 @@ after a maintainer of the package approves it with two-factor authentication:
   download `<name>@latest` for the diff report from a registry the caller's job sets for that
   scope. Nothing is published from the report.
 - Packages are published only with OIDC, staged, with provenance for public repositories. The
-  action takes no token and unsets `YARN_NPM_AUTH_TOKEN`.
+  action takes no token, unsets `YARN_NPM_AUTH_TOKEN`, and gives npm empty configuration files.
 - A package's first version is a placeholder published from a workstation by
   `scripts/publish-placeholder.sh` (see [New packages](#new-packages)), which builds it in a
   temporary directory, so no repository code runs there either.
@@ -243,4 +290,12 @@ after a maintainer of the package approves it with two-factor authentication:
 
 ## Development
 
-To update `pkdiff/package-lock.json`, run `npm install --ignore-scripts` in `pkdiff/`.
+To update `pkdiff/package-lock.json` or `npm-cli/package-lock.json`, run
+`npm install --ignore-scripts` in `pkdiff/` or `npm-cli/`. Keep the pinned npm at 11.15.0 or later.
+
+The tests are in `test/`, and the test workflow runs them. They shim Yarn, pnpm, Corepack and npm,
+except in the workflow's fixture jobs, which run the action with real Yarn and pnpm, dry run only.
+Its `oidc` job runs `scripts/stage-publish.sh --dry-run` with an ID token: npm fetches the token
+and asks the registry to exchange it, which shows that the action's npm accepts its options and
+reaches OIDC. A dry run stops before signing provenance and before staging, so nothing tests those
+short of a real release.
