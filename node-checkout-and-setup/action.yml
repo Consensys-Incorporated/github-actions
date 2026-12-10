@@ -188,7 +188,7 @@ runs:
           echo "::error::No package.json in the workspace root. Set skip-install to true to only set up Node.js."
           exit 1
         fi
-        detected="$("$ACTION_PATH/scripts/detect-package-manager.sh" package.json)"
+        detected="$("$ACTION_PATH/../shared/scripts/detect-package-manager.sh" package.json)"
         read -r package_manager lockfile <<<"$detected"
         if [[ ! -f "$lockfile" ]]; then
           echo "::error::No $lockfile in the workspace root, for $package_manager. Set skip-install to true to only set up Node.js."

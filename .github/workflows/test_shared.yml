@@ -1,0 +1,24 @@
+# Tests the scripts in shared/, which several actions use. Each action's own
+# test workflow also runs when shared/ changes.
+name: Test shared scripts
+
+on:
+  push:
+    paths:
+      - 'shared/**'
+      - '.github/workflows/test_shared.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: shared/test/test.sh

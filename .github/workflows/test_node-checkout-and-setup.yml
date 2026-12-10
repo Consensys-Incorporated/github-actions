@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'node-checkout-and-setup/**'
+      - 'shared/**'
       - '.github/workflows/test_node-checkout-and-setup.yml'
   pull_request:
   workflow_dispatch:
@@ -132,51 +133,6 @@ jobs:
           PNPM_WORKSPACE_MISSING=true check 'node_modules'
           # Not known (failed download): every top-level node_modules.
           check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
-
-      - name: detect-package-manager.sh
-        run: |
-          check() {
-            local expected="$1" json="$2" file actual
-            file="$(mktemp)"
-            printf '%s' "$json" > "$file"
-            actual="$(node-checkout-and-setup/scripts/detect-package-manager.sh "$file")"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "::error::Expected '$expected' for $json, got '$actual'"
-              exit 1
-            fi
-          }
-          check 'yarn yarn.lock' '{"packageManager":"yarn@4.19.0"}'
-          check 'pnpm pnpm-lock.yaml' '{"packageManager":"pnpm@12.26.0"}'
-          check 'pnpm pnpm-lock.yaml' '{"packageManager":"pnpm@12.26.0+sha512.abc"}'
-          check 'yarn yarn.lock' '{}'
-          check 'yarn yarn.lock' '{"packageManager":""}'
-          [[ "$(node-checkout-and-setup/scripts/detect-package-manager.sh)" == 'yarn yarn.lock' ]]
-          [[ "$(node-checkout-and-setup/scripts/detect-package-manager.sh /nonexistent)" == 'yarn yarn.lock' ]]
-
-          # Any other package manager fails, with the error on stderr: the
-          # callers capture stdout. The name comes from the repository, so the
-          # error keeps only [A-Za-z0-9._-] of it, and a newline can't start a
-          # workflow command.
-          fails() {
-            local expected="$1" json="$2" file stderr
-            file="$(mktemp)"
-            printf '%s' "$json" > "$file"
-            stderr="$(mktemp)"
-            if node-checkout-and-setup/scripts/detect-package-manager.sh "$file" >/dev/null 2>"$stderr"; then
-              echo "::error::Expected failure for $json"
-              exit 1
-            fi
-            if [[ "$(cat "$stderr")" != "$expected" ]]; then
-              # Not printed as it is: it may hold the workflow command.
-              echo "::error::Unexpected stderr for $json:"
-              od -c "$stderr"
-              exit 1
-            fi
-          }
-          fails "::error::Unsupported packageManager 'npm' in package.json. Supported: yarn, pnpm." \
-            '{"packageManager":"npm@11.0.0"}'
-          fails "::error::Unsupported packageManager 'xadd-masksecret' in package.json. Supported: yarn, pnpm." \
-            '{"packageManager":"x\n::add-mask::secret@1"}'
 
       - name: download-metadata.sh downloads from public and private sources
         env:
