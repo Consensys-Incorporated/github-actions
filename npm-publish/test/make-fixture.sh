@@ -265,7 +265,6 @@ EOF
           echo 'pkg.canary = true; return pkg; } } };'
         } >.pnpmfile.cjs
         marker env-pnpmfile >"$CANARY_DIR/env-pnpmfile.cjs"
-        printf 'registry=https://example.invalid/\nignore-scripts=false\n' >.npmrc
         scripts='{}'
         for script in prepublish prepublishOnly prepack postpack prepare publish postpublish; do
           scripts="$(jq --arg script "$script" --arg dir "$CANARY_DIR" '. + {($script): ("touch " + $dir + "/" + $script)}' <<<"$scripts")"
@@ -285,8 +284,10 @@ EOF
         test -e "$CANARY_DIR/env-pnpmfile"
         find "$CANARY_DIR" -mindepth 1 ! -name env-pnpmfile.cjs -delete
 
-        # After the controls: pnpm would install the config dependency from
-        # .npmrc's registry before any command.
+        # After the controls: pnpm 12's launcher downloads its native binary
+        # from .npmrc's registry, and pnpm would install the config dependency
+        # from it, before any command.
+        printf 'registry=https://example.invalid/\nignore-scripts=false\n' >.npmrc
         cat >>pnpm-workspace.yaml <<'EOF'
 ignoreScripts: false
 configDependencies:

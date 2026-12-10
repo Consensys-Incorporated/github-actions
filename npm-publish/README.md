@@ -294,6 +294,8 @@ after a maintainer of the package approves it with two-factor authentication:
 
 To update `pkdiff/package-lock.json` or `npm-cli/package-lock.json`, run
 `npm install --ignore-scripts` in `pkdiff/` or `npm-cli/`. Keep the pinned npm at 11.15.0 or later.
+Write `pkdiff/package.json`'s overrides without version selectors (`"diff": "4.0.4"`, not
+`"diff@4.0.1": "4.0.4"`): npm 10 (Node.js 22) refuses the lockfile of the latter with `npm ci`.
 
 The tests are in `test/`, and the test workflow runs them. They shim Yarn, pnpm, Corepack and npm,
 except in the workflow's fixture jobs, which run the action with real Yarn and pnpm, dry run only.
