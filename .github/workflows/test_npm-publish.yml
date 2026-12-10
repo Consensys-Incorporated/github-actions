@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'npm-publish/**'
+      # detect-package-manager.sh and workspaces.sh.
+      - 'shared/**'
       - '.github/workflows/test_npm-publish.yml'
   pull_request:
   workflow_dispatch:
@@ -16,11 +18,14 @@ env:
   PACK_DIR_NAME: npm-publish-packages
   # The fixtures' package that is on npm, at a version that is not.
   PENDING_TARBALL: '@types-node-999.0.0.tgz'
+  # The same package packed by pnpm, which names tarballs differently.
+  PNPM_PENDING_TARBALL: 'types-node-999.0.0.tgz'
 
 jobs:
-  # publish.sh mode selection and main.sh checks, with yarn and npm shimmed,
-  # environment.sh's unsetting of YARN_* variables, and the workstation scripts
-  # with npm shimmed.
+  # publish.sh mode selection and main.sh checks, with yarn, pnpm, Corepack
+  # and npm shimmed; sanitize.sh's checks for pnpm projects;
+  # environment.sh's unsetting of YARN_*, PNPM_CONFIG_* and npm_config_*
+  # variables; and the workstation scripts with npm shimmed.
   modes:
     name: Publish modes
     runs-on: ubuntu-latest
@@ -28,13 +33,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The pnpm workspace tests need mikefarah yq v4, as the action does. The
+      # runner image provides it.
+      - run: yq --version
       - run: npm-publish/test/publish-modes.sh
+      - run: npm-publish/test/sanitize.sh
       - run: npm-publish/test/environment-variables.sh
       - run: npm-publish/test/placeholder.sh
       - run: npm-publish/test/trusted-publisher.sh
 
-  # The remaining jobs run the action with real Yarn against fixture projects
-  # built in the workspace root. None has id-token: write, so no OIDC.
+  # The remaining jobs run the action with real Yarn or pnpm against fixture
+  # projects built in the workspace root. Only the oidc job has
+  # id-token: write, and it runs the action with dry-run true.
   dry-run:
     name: Dry run
     runs-on: ubuntu-latest
@@ -120,11 +130,12 @@ jobs:
   # no OIDC either; publish-modes.sh checks that the never-published check
   # comes first.)
   never-published:
-    name: Never-published package fails (dry-run ${{ matrix.dry-run }})
+    name: Never-published package fails (${{ matrix.kind }}, dry-run ${{ matrix.dry-run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        kind: [new, pnpm-new]
         dry-run: ['true', 'false']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -136,9 +147,11 @@ jobs:
           node-version: 24.x
           package-manager-cache: false
       - name: Build fixture
+        env:
+          KIND: ${{ matrix.kind }}
         run: |
           corepack enable
-          actions-repo/npm-publish/test/make-fixture.sh new "$GITHUB_WORKSPACE"
+          actions-repo/npm-publish/test/make-fixture.sh "$KIND" "$GITHUB_WORKSPACE"
       - name: Run action
         id: action
         continue-on-error: true
@@ -158,8 +171,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both have a package on npm at a version that is not.
-        kind: [monorepo, existing]
+        # All have a package on npm at a version that is not.
+        kind: [monorepo, existing, pnpm-monorepo, pnpm-existing]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -197,6 +210,13 @@ jobs:
         # registry: publishConfig.registry points elsewhere.
         # old-yarn: Yarn 4.15.0.
         # workspace-yarn, workspace-dev-engines: a workspace names Yarn 1.
+        # pnpm-registry, pnpm-publish-config-scope-registry: publishConfig
+        # points the package, or its scope, to another registry.
+        # pnpm-scope-registry: .npmrc points the package's scope to another
+        # registry.
+        # pnpm-directory: publishConfig.directory is set.
+        # pnpm-workspace-pnpm: a workspace names a pnpm version.
+        # pnpm-old: pnpm 12.6.0.
         # invalid or empty dry-run: rejected before anything runs.
         include:
           - kind: registry
@@ -206,6 +226,23 @@ jobs:
           - kind: workspace-yarn
             dry-run: 'true'
           - kind: workspace-dev-engines
+            dry-run: 'true'
+          - kind: pnpm-registry
+            dry-run: 'true'
+            sanitize-rejects: true
+          - kind: pnpm-scope-registry
+            dry-run: 'true'
+            sanitize-rejects: true
+          - kind: pnpm-publish-config-scope-registry
+            dry-run: 'true'
+            sanitize-rejects: true
+          - kind: pnpm-directory
+            dry-run: 'true'
+            sanitize-rejects: true
+          - kind: pnpm-workspace-pnpm
+            dry-run: 'true'
+            sanitize-rejects: true
+          - kind: pnpm-old
             dry-run: 'true'
           - kind: monorepo
             dry-run: 'yes'
@@ -244,7 +281,7 @@ jobs:
       # creates the pack directory first, doesn't run. (Without the check,
       # Yarn 1's pack fails later, so the failure alone proves nothing.)
       - name: Assert the sanitize step rejected the workspace
-        if: ${{ startsWith(matrix.kind, 'workspace-') }}
+        if: ${{ startsWith(matrix.kind, 'workspace-') || matrix.sanitize-rejects }}
         run: |
           test ! -e "$RUNNER_TEMP/$PACK_DIR_NAME"
           test ! -e packages/new/npm-script-ran
@@ -408,6 +445,218 @@ jobs:
             value="$(yarn config get "$key" --json | jq -r .)"
             if [[ "$value" != "${entry#*=}" ]]; then
               echo "::error::$key is '$value', expected '${entry#*=}'."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  # The action with real pnpm, through Corepack, on the oldest supported 11.x
+  # and on 12.x, in a checkout that is not installed: only the pending public
+  # package is packed, with its `workspace:` and `catalog:` ranges replaced by
+  # versions, and pnpm installs nothing.
+  pnpm-dry-run:
+    name: pnpm dry run (${{ matrix.kind }}, pnpm ${{ matrix.pnpm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pnpm: ['11.28.13', '12.26.0']
+        kind: [pnpm-monorepo, pnpm-polyrepo, pnpm-existing]
+        include:
+          - kind: pnpm-monorepo
+            tarball: types-node-999.0.0.tgz
+            dependencies: '{"left-pad":"^1.3.0","is-number":"^7.0.0"}'
+          - kind: pnpm-polyrepo
+            tarball: types-node-999.0.0.tgz
+            dependencies: '{"is-number":"^7.0.0"}'
+          - kind: pnpm-existing
+            tarball: left-pad-999.0.0.tgz
+            dependencies: 'null'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: actions-repo
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Build fixture
+        env:
+          KIND: ${{ matrix.kind }}
+          FIXTURE_PNPM_VERSION: ${{ matrix.pnpm }}
+        run: |
+          corepack enable
+          actions-repo/npm-publish/test/make-fixture.sh "$KIND" "$GITHUB_WORKSPACE"
+      - name: Run action
+        id: action
+        uses: ./actions-repo/npm-publish
+        with:
+          dry-run: true
+      - name: Assert only the pending public package was packed, with versions for its ranges
+        env:
+          DRY_RUN: ${{ steps.action.outputs.dry-run }}
+          TARBALL: ${{ matrix.tarball }}
+          DEPENDENCIES: ${{ matrix.dependencies }}
+        run: |
+          pack_dir="$RUNNER_TEMP/$PACK_DIR_NAME"
+          ls -l "$pack_dir"
+          [[ "$DRY_RUN" == "true" ]]
+          test -f "$pack_dir/$TARBALL"
+          # Already on npm at its version, private, 0.0.0, and excluded by a
+          # `!` pattern: not packed.
+          [[ "$(find "$pack_dir" -maxdepth 1 -name '*.tgz' | wc -l)" -eq 1 ]]
+          manifest="$(tar -O -zxf "$pack_dir/$TARBALL" package/package.json)"
+          echo "$manifest"
+          [[ "$(jq -c '.dependencies' <<<"$manifest")" == "$DEPENDENCIES" ]]
+          jq --exit-status '[.. | strings | select(test("^(workspace|catalog):"))] | length == 0' <<<"$manifest"
+      - name: Assert pnpm installed nothing
+        run: |
+          [[ -z "$(find . -name node_modules -not -path './actions-repo/*')" ]]
+
+  # No repository code runs: not .pnpmfile.cjs, not a pnpmfile that the job's
+  # PNPM_CONFIG_PNPMFILE names, not lifecycle scripts, not a config
+  # dependency; and neither the repository's .npmrc nor the job's
+  # PNPM_CONFIG_* and npm_config_* variables apply. make-fixture.sh checks
+  # that the pnpmfiles and scripts run without the action.
+  pnpm-sanitize:
+    name: Sanitizes pnpm configuration (pnpm ${{ matrix.pnpm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pnpm: ['11.28.13', '12.26.0']
+    env:
+      CANARY_DIR: /tmp/canary
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: actions-repo
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Build fixture
+        env:
+          FIXTURE_PNPM_VERSION: ${{ matrix.pnpm }}
+        run: |
+          corepack enable
+          actions-repo/npm-publish/test/make-fixture.sh pnpm-canary "$GITHUB_WORKSPACE"
+      # As an earlier step in a caller's job could. bash can't unset the last
+      # two, whose names aren't shell variable names.
+      - name: Set npm_config_* and pnpm_config_* in $GITHUB_ENV
+        run: |
+          {
+            echo "npm_config_registry=https://example.invalid/"
+            echo "npm_config_@types:registry=https://example.invalid/"
+            echo "pnpm_config_@types:registry=https://example.invalid/"
+          } >>"$GITHUB_ENV"
+      - name: Dry run
+        uses: ./actions-repo/npm-publish
+        env:
+          PNPM_CONFIG_PNPMFILE: /tmp/canary/env-pnpmfile.cjs
+          pnpm_config_ignore_pnpmfile: 'false'
+          PNPM_CONFIG_IGNORE_SCRIPTS: 'false'
+          PNPM_CONFIG_REGISTRY: https://example.invalid/
+        with:
+          dry-run: true
+      - name: Assert no canary ran
+        run: |
+          failed=0
+          for marker in pnpmfile beforePacking env-pnpmfile prepublish prepublishOnly prepack postpack prepare publish postpublish; do
+            if [[ -e "$CANARY_DIR/$marker" ]]; then
+              echo "::error::Canary '$marker' ran during publish."
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Assert the repository's pnpm configuration was removed and nothing installed
+        run: |
+          test ! -e .npmrc
+          cat pnpm-workspace.yaml
+          [[ "$(yq -o=json -I=0 'keys' pnpm-workspace.yaml)" == '["packages","catalog"]' ]]
+          [[ -z "$(find . -name node_modules -not -path './actions-repo/*')" ]]
+      - name: Assert the package was packed without lifecycle scripts or the pnpmfile's changes
+        run: |
+          tarball="$RUNNER_TEMP/$PACK_DIR_NAME/$PNPM_PENDING_TARBALL"
+          test -f "$tarball"
+          manifest="$(tar -O -zxf "$tarball" package/package.json)"
+          echo "$manifest"
+          jq --exit-status 'has("canary") | not' <<<"$manifest"
+          jq --exit-status '(.scripts // {} | keys) == []' <<<"$manifest"
+          jq --exit-status '[.. | strings | select(test("^(workspace|catalog):"))] | length == 0' <<<"$manifest"
+
+  # npm's half of a pnpm publish, as far as a test can take it without
+  # publishing: stage-publish.sh runs `npm stage publish --dry-run
+  # --provenance` on a tarball pnpm packed, with the job's OIDC token and the
+  # npm on PATH (Node.js 24) or the pinned one that staging-npm.sh installs
+  # (Node.js 22, whose npm is 10.x). It shows that npm accepts the action's
+  # options and reaches OIDC in the isolated environment: npm fetches an ID
+  # token for npm:registry.npmjs.org from GitHub and asks the registry to
+  # exchange it for @types/node, which the registry refuses (this repository
+  # is not its trusted publisher). With --dry-run npm stops there: it signs no
+  # provenance and stages nothing, so this doesn't show that either works.
+  oidc:
+    name: npm stage publish dry run with OIDC (Node.js ${{ matrix.node }})
+    # Pull requests from forks get no ID token.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.x', '24.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: actions-repo
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Build fixture
+        run: |
+          corepack enable
+          actions-repo/npm-publish/test/make-fixture.sh pnpm-polyrepo "$GITHUB_WORKSPACE"
+      - name: Pack with the action
+        uses: ./actions-repo/npm-publish
+        with:
+          dry-run: true
+      - name: Stage the tarball with --dry-run
+        env:
+          PUBLISH_NPM_TAG: next
+          REPOSITORY_VISIBILITY: public
+          STAGING_NPM_DIR: ${{ runner.temp }}/npm-publish-npm
+        run: |
+          npm --version
+          NPM_CLI="$(actions-repo/npm-publish/scripts/staging-npm.sh)"
+          export NPM_CLI
+          echo "NPM_CLI=$NPM_CLI" >>"$GITHUB_ENV"
+          actions-repo/npm-publish/scripts/stage-publish.sh --dry-run \
+            "$RUNNER_TEMP/$PACK_DIR_NAME/$PNPM_PENDING_TARBALL" 2>&1 | tee "$RUNNER_TEMP/stage.log"
+      - name: Assert npm used OIDC and staged nothing
+        env:
+          NODE_MATRIX: ${{ matrix.node }}
+        run: |
+          log="$RUNNER_TEMP/stage.log"
+          version="$(env -i PATH="$PATH" HOME="$RUNNER_TEMP" "$NPM_CLI" --version)"
+          echo "npm $version at $NPM_CLI"
+          if [[ "$NODE_MATRIX" == "22.x" ]]; then
+            [[ "$NPM_CLI" == "$RUNNER_TEMP/npm-publish-npm/node_modules/.bin/npm" ]]
+            [[ "$version" == "$(jq -r '.packages["node_modules/npm"].version' actions-repo/npm-publish/npm-cli/package-lock.json)" ]]
+          fi
+          failed=0
+          for pattern in \
+            'http fetch GET 200 https://[^ ]*[?&]audience=npm%3Aregistry\.npmjs\.org' \
+            'http fetch POST [0-9]+ https://registry\.npmjs\.org/-/npm/v1/oidc/token/exchange/package/@types%2fnode' \
+            'oidc Failed token exchange request' \
+            'Staging to https://registry\.npmjs\.org/ with tag next .*\(dry-run\)'; do
+            if ! grep -qE -- "$pattern" "$log"; then
+              echo "::error::Expected a line matching '$pattern' in npm's output."
               failed=1
             fi
           done
