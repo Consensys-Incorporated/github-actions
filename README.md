@@ -39,7 +39,8 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
   workspace packages whose version is not on npm yet.
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
-  with notes from the changelog, and tags each released package in a monorepo.
+  with notes from the changelog, and tags each released package in a monorepo. Supports Yarn and
+  pnpm workspaces; pnpm workspaces need mikefarah yq v4, which GitHub-hosted runners provide.
 - [`renovatebot`](renovatebot): runs Renovate with a GitHub App.
 - [`slack-notify`](slack-notify/action.yml): posts a notification to a Slack channel.
 
@@ -62,7 +63,11 @@ Three actions release packages from a push, each in its own job, in this order:
    its `IS_RELEASE` output as a job output, and run the jobs below only if it is `'true'`.
 2. [`npm-publish-release`](npm-publish-release) creates the GitHub release `v<version>` and, in a
    monorepo, pushes a `<name>@<version>` tag per released package. Its job has
-   `contents: write`, and nothing from the repository may run in it.
+   `contents: write`, and nothing from the repository may run in it. It finds a monorepo's
+   packages in the `workspaces` field of `package.json` (Yarn) or in `pnpm-workspace.yaml`
+   (pnpm). A monorepo needs a `release.config.json` with
+   `{"versioningStrategy": "independent"}`, and every changelog needs `## [<version>]` headings;
+   Changesets' `## <version>` headings are not accepted.
 3. [`npm-publish`](npm-publish) publishes to npm, with OIDC, every public package whose version
    is not there yet. Run it with `dry-run: true` in one job, then with `dry-run: false` in a job
    with `id-token: write`, typically in an environment such as `npm-publish`. Neither job installs

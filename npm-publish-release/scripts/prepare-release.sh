@@ -3,8 +3,8 @@
 #
 # Determines the release version, the released packages (monorepo) and the
 # release notes, in the current directory, the root of a Git repository. Every
-# file it reads must be committed at HEAD without changes. Runs no Yarn, npm or
-# Node.js.
+# file it reads must be committed at HEAD without changes. Runs no package
+# manager or Node.js.
 #
 # Environment:
 #   GH_TOKEN, GITHUB_REPOSITORY: for the tag and release lookups
@@ -74,8 +74,34 @@ echo "Repository: $(escape_log "$repository_url")"
 
 echo "release-version=$release_version" >>"$GITHUB_OUTPUT"
 
-if [[ "$(jq 'has("workspaces")' package.json)" != "true" ]]; then
-  echo "No workspaces in package.json: polyrepo release."
+# The package manager decides where the workspaces are listed. Nothing runs
+# it: workspaces.sh reads the files.
+detected="$("$SHARED_SCRIPTS/detect-package-manager.sh" package.json)"
+read -r package_manager _ <<<"$detected"
+echo "Package manager: $package_manager"
+case "$package_manager" in
+  yarn)
+    single_message="No workspaces in package.json"
+    monorepo_message="Workspaces in package.json"
+    ;;
+  pnpm)
+    single_message="No packages in pnpm-workspace.yaml"
+    monorepo_message="Packages in pnpm-workspace.yaml"
+    # The mode and the packages come from this file, so it must be
+    # committed if it exists, in the working tree or at HEAD.
+    if [[ -e pnpm-workspace.yaml || -L pnpm-workspace.yaml || -n "$(git ls-tree HEAD -- pnpm-workspace.yaml)" ]]; then
+      require_committed pnpm-workspace.yaml
+    fi
+    ;;
+  *)
+    echo "::error::Unsupported package manager '$(escape_data "$package_manager")'."
+    exit 1
+    ;;
+esac
+mode="$("$SHARED_SCRIPTS/workspaces.sh" mode "$package_manager" .)"
+
+if [[ "$mode" == "single" ]]; then
+  echo "$single_message: polyrepo release."
   echo "mode=polyrepo" >>"$GITHUB_OUTPUT"
   if [[ ! -f CHANGELOG.md ]]; then
     echo "::error::CHANGELOG.md not found."
@@ -87,7 +113,7 @@ if [[ "$(jq 'has("workspaces")' package.json)" != "true" ]]; then
     exit 1
   fi
 else
-  echo "Workspaces in package.json: monorepo release."
+  echo "$monorepo_message: monorepo release."
   echo "mode=monorepo" >>"$GITHUB_OUTPUT"
 
   if [[ ! -f release.config.json ]]; then
@@ -101,7 +127,7 @@ else
     exit 1
   fi
 
-  workspaces="$(list_workspaces .)"
+  workspaces="$("$SHARED_SCRIPTS/workspaces.sh" list "$package_manager" .)"
 
   # Workspaces are listed from the working tree. Each listed one must be
   # committed, and none committed at HEAD may be missing from the working tree.

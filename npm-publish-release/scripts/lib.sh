@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Functions shared by the npm-publish-release scripts and their tests. None of
-# them runs Yarn, npm or Node.js: the job holds a token with contents: write.
+# them runs a package manager or Node.js: the job holds a token with
+# contents: write.
 
 # bash_version_supported <major> <minor>
 #
@@ -18,6 +19,12 @@ if ! bash_version_supported "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"; then
   echo "::error::npm-publish-release needs bash 4.2 or later; this is bash $BASH_VERSION. On macOS, install a newer bash and put it first on PATH." >&2
   exit 1
 fi
+
+# The repository's shared scripts (detect-package-manager.sh, workspaces.sh).
+# `uses: <owner>/<repo>/npm-publish-release@<ref>` downloads the whole
+# repository, so they are next to this action.
+# shellcheck disable=SC2034 # Used by the scripts that source this file.
+SHARED_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../shared/scripts" && pwd)"
 
 # A SemVer 2.0.0 version, as an ERE.
 readonly SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
@@ -116,103 +123,6 @@ require_committed() {
       echo "::error::$(escape_data "$path") has uncommitted changes. The release is HEAD, so the files it is made from must be committed." >&2
       return 1
     fi
-  done
-}
-
-# workspace_children <root> <dir>
-#
-# Prints the directories (relative to <root>) matched by the "workspaces"
-# patterns of <root>/<dir>/package.json that contain a package.json, sorted.
-# Supports the array and {"packages": [...]} forms, with patterns "<dir>/*"
-# and literal paths. Fails on any other pattern rather than misreading it.
-workspace_children() {
-  local root="$1" dir="$2" prefix pattern base child patterns
-  local -a children=()
-  if [[ "$dir" == "." ]]; then
-    prefix=""
-  else
-    prefix="$dir/"
-  fi
-
-  patterns="$(jq -r '
-    (.workspaces // [])
-    | if type == "array" then . elif type == "object" then (.packages // []) else error("unsupported workspaces value") end
-    | .[]
-    | if type == "string" then . else error("workspace patterns must be strings") end
-  ' "$root/$dir/package.json")" || {
-    echo "::error::Could not read the workspaces of $(escape_data "$dir")/package.json." >&2
-    return 1
-  }
-
-  while IFS= read -r pattern; do
-    [[ -n "$pattern" ]] || continue
-    pattern="${pattern#./}"
-    if [[ "$pattern" =~ (^|/)\.\.(/|$) ]]; then
-      echo "::error::Unsupported workspace pattern '$(escape_data "$pattern")' in $(escape_data "$dir")/package.json: '..' is not supported." >&2
-      return 1
-    elif [[ "$pattern" =~ ^[^*?{}!\[]+/\*$ ]]; then
-      base="${pattern%/\*}"
-      for child in "$root/$prefix$base"/*/; do
-        [[ -d "$child" ]] || continue
-        child="${child%/}"
-        child="${child#"$root"/}"
-        case "${child##*/}" in
-          node_modules | .git | .yarn) continue ;;
-        esac
-        if [[ -f "$root/$child/package.json" ]]; then
-          children+=("$child")
-        fi
-      done
-    elif [[ "$pattern" =~ ^[^*?{}!\[]+$ ]]; then
-      pattern="${pattern%/}"
-      if [[ "$pattern" != "." && -f "$root/$prefix$pattern/package.json" ]]; then
-        children+=("$prefix$pattern")
-      fi
-    else
-      echo "::error::Unsupported workspace pattern '$(escape_data "$pattern")' in $(escape_data "$dir")/package.json. Only '<dir>/*' and literal paths are supported." >&2
-      return 1
-    fi
-  done <<<"$patterns"
-
-  # Workspace paths are printed, and written one per line and tab-separated
-  # to packages.tsv, so they must not contain control characters.
-  for child in "${children[@]}"; do
-    if [[ "$child" =~ [[:cntrl:]] ]]; then
-      echo "::error::Workspace path '$(escape_data "$child")' contains a control character." >&2
-      return 1
-    fi
-  done
-
-  if ((${#children[@]} > 0)); then
-    printf '%s\n' "${children[@]}" | LC_ALL=C sort -u
-  fi
-}
-
-# list_workspaces <root>
-#
-# Prints the workspaces of the project at <root>, one relative path per line,
-# in the order `yarn workspaces list` uses: "." first, then each workspace
-# followed by its own nested workspaces, children sorted at each level.
-list_workspaces() {
-  local root="$1"
-  declare -gA _visited_workspaces=([.]=1)
-  _list_workspaces_from "$root" "."
-}
-
-_list_workspaces_from() {
-  local root="$1" dir="$2" children child
-  local -a new_children=()
-  echo "$dir"
-  children="$(workspace_children "$root" "$dir")" || return 1
-  while IFS= read -r child; do
-    [[ -n "$child" ]] || continue
-    if [[ -z "${_visited_workspaces[$child]:-}" ]]; then
-      _visited_workspaces[$child]=1
-      new_children+=("$child")
-    fi
-  done <<<"$children"
-  for child in "${new_children[@]}"; do
-    _list_workspaces_from "$root" "$child" || return 1
   done
 }
 

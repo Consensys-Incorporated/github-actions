@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'npm-publish-release/**'
+      - 'shared/**'
       - '.github/workflows/test_npm-publish-release.yml'
   pull_request:
   workflow_dispatch:
@@ -24,19 +25,27 @@ jobs:
   # The action in a fixture monorepo workspace, with gh and git push shimmed.
   # The fixture files are laid over a checkout of this repository and
   # committed, since the action requires the files it reads to be committed,
-  # and that commit is passed as the release commit.
+  # and that commit is passed as the release commit. The Yarn and pnpm
+  # fixtures release the same packages and tags; the pnpm one lists them in
+  # pnpm-workspace.yaml, with "**", "!" and exact-path patterns.
   action:
-    name: Action
+    name: Action (${{ matrix.package-manager }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package-manager: [yarn, pnpm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Prepare fixture workspace and shims
         id: fixture
+        env:
+          PACKAGE_MANAGER: ${{ matrix.package-manager }}
         run: |
           dir="$RUNNER_TEMP/fixture"
-          npm-publish-release/test/fixtures.sh --prepare-workspace "$dir"
+          npm-publish-release/test/fixtures.sh --prepare-workspace "$dir" "$PACKAGE_MANAGER"
           shopt -s dotglob
           for file in "$dir"/*; do
             [[ "${file##*/}" == .git ]] || mv "$file" .
@@ -56,6 +65,10 @@ jobs:
           git config user.email test@example.com
           git add -A
           git commit -q -m "Fixture release"
+          if [[ "$PACKAGE_MANAGER" == pnpm ]]; then
+            test -f pnpm-workspace.yaml
+            jq -e '.packageManager | startswith("pnpm@")' package.json
+          fi
           echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
       - name: Run action
         id: action
