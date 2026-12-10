@@ -97,6 +97,13 @@ for name_var in CI GITHUB_ACTIONS ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_
   fi
 done
 
-# `--` so that a path starting with `-` isn't read as an option.
+# `--` so that a path starting with `-` isn't read as an option. npm prints
+# the package's file names, which the repository controls, so workflow
+# commands are off while it runs.
 cd "$npm_home"
-env -i "${environment[@]}" "$npm_cli" "${options[@]}" -- "$tarball"
+token="$(openssl rand -hex 16)"
+echo "::stop-commands::$token"
+status=0
+env -i "${environment[@]}" "$npm_cli" "${options[@]}" -- "$tarball" || status=$?
+echo "::$token::"
+exit "$status"

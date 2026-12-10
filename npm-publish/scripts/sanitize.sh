@@ -43,8 +43,10 @@
 #    deletes every such `.npmrc`. A `registry` setting without a scope is a
 #    mirror for installs, and is ignored, as Yarn's `npmRegistryServer` is.
 # 2. Rewrites `pnpm-workspace.yaml` with only its `packages`, `catalog` and
-#    `catalogs`, which packing needs. Every other setting is dropped, config
-#    dependencies and pnpmfile settings among them.
+#    `catalogs`, which packing needs, with aliases resolved. Every other
+#    setting is dropped, config dependencies and pnpmfile settings among
+#    them. Rejects a `pnpm-workspace.yaml` in a package's directory or
+#    between it and the root, which pnpm would use instead of the root's.
 # 3. Removes the lifecycle scripts pnpm runs when packing or publishing
 #    (`prepare`, `publish` and `postpublish` too) from every package, private
 #    ones included.
@@ -174,7 +176,7 @@ check_npmrc() {
 }
 
 sanitize_pnpm() {
-  local locations location manifest problem scopes scope npmrc sanitized
+  local locations location dir manifest problem scopes scope npmrc sanitized
   # Errors are printed to stderr as ::error:: commands.
   locations="$("$shared_scripts/workspaces.sh" list pnpm .)"
 
@@ -185,6 +187,20 @@ sanitize_pnpm() {
         "$location/package.json"
     done <<<"$locations" | LC_ALL=C sort -u
   )"
+
+  # pnpm uses the pnpm-workspace.yaml nearest to the directory it runs in, so
+  # one in a package's directory, or in a directory between it and the root,
+  # would replace the root's, which is rewritten below.
+  while IFS= read -r location; do
+    dir="$location"
+    while [[ "$dir" != "." ]]; do
+      if [[ -e "$dir/pnpm-workspace.yaml" || -L "$dir/pnpm-workspace.yaml" ]]; then
+        echo "::error::\"$dir/pnpm-workspace.yaml\" is not supported: only the root's pnpm-workspace.yaml is."
+        exit 1
+      fi
+      dir="$(dirname -- "$dir")"
+    done
+  done <<<"$locations"
 
   # .npmrc files: the root's, and each package's.
   while IFS= read -r location; do
@@ -203,8 +219,9 @@ sanitize_pnpm() {
 
   if [[ -f pnpm-workspace.yaml ]]; then
     # workspaces.sh checked that yq is mikefarah yq v4 and that the file has
-    # one document.
-    sanitized="$(yq '{"packages": .packages, "catalog": .catalog, "catalogs": .catalogs} | with_entries(select(.value != null))' pnpm-workspace.yaml)"
+    # one document. explode(.) resolves aliases, whose anchors could be in a
+    # dropped setting.
+    sanitized="$(yq 'explode(.) | {"packages": .packages, "catalog": .catalog, "catalogs": .catalogs} | with_entries(select(.value != null))' pnpm-workspace.yaml)"
     printf '# Rewritten by Consensys-Incorporated/github-actions/npm-publish.\n%s\n' "$sanitized" >pnpm-workspace.yaml
   fi
 

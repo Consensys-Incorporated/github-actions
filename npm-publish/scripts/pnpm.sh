@@ -33,12 +33,19 @@
 readonly PNPM_MINIMUM_VERSIONS="11.28.13 or later 11.x, or 12.7.0 or later"
 
 # pnpm_version_supported <version>: succeeds if <version> (MAJOR.MINOR.PATCH,
-# with an optional suffix) is a supported pnpm version.
+# with an optional prerelease suffix) is a supported pnpm version. A
+# prerelease of a minimum version precedes it, so is not supported.
 pnpm_version_supported() {
-  local major minor patch
+  local major minor patch prerelease=false
   IFS='.' read -r major minor patch <<<"$1"
+  if [[ "$patch" == *[!0-9]* ]]; then
+    prerelease=true
+  fi
   patch="${patch%%[!0-9]*}"
   [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] || return 1
+  if [[ "$prerelease" == "true" ]] && [[ "$major.$minor.$patch" == "11.28.13" || "$major.$minor.$patch" == "12.7.0" ]]; then
+    return 1
+  fi
   if ((major == 11)); then
     ((minor > 28 || (minor == 28 && patch >= 13)))
   else
