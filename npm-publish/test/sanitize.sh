@@ -172,6 +172,33 @@ configDependencies:
       rejected '::error::"packages/a/package.json" sets "packageManager" or "devEngines.packageManager".'
   done
 
+  # pnpm would use these instead of the root's file.
+  for nested in packages/a packages packages/private; do
+    monorepo "nested-${nested//\//-}"
+    printf 'catalog:\n  is-number: ^1.0.0\n' >"$PROJECT/$nested/pnpm-workspace.yaml"
+    run_sanitize
+    check "monorepo: a pnpm-workspace.yaml in $nested is rejected" \
+      rejected "::error::\"$nested/pnpm-workspace.yaml\" is not supported"
+  done
+  monorepo nested-link
+  ln -s ../../missing.yaml "$PROJECT/packages/a/pnpm-workspace.yaml"
+  run_sanitize
+  check "monorepo: a dangling pnpm-workspace.yaml link in a package is rejected" \
+    rejected "::error::\"packages/a/pnpm-workspace.yaml\" is not supported"
+
+  # An alias whose anchor is in a dropped setting.
+  project anchors 'x-versions: &is-number ^7.0.0
+packages:
+  - packages/*
+catalog:
+  is-number: *is-number'
+  package packages/a '{"name": "@test/a", "version": "1.0.0"}'
+  run_sanitize
+  anchors_resolved() {
+    succeeded && [[ "$(yq -o=json -I=0 '.' "$PROJECT/pnpm-workspace.yaml")" == '{"packages":["packages/*"],"catalog":{"is-number":"^7.0.0"}}' ]]
+  }
+  check "monorepo: aliases are resolved in the rewritten pnpm-workspace.yaml" anchors_resolved
+
   monorepo bad-pattern
   printf 'packages:\n  - "packages/{a,b}"\n' >"$PROJECT/pnpm-workspace.yaml"
   run_sanitize

@@ -641,7 +641,9 @@ reset_pnpm_shims() {
 run_pnpm_publish() {
   : >"$WORK/shim.log"
   : >"$WORK/summary"
-  rm -f "$PACK_DIR"/*.tgz
+  if [[ -z "${KEEP_PACKS:-}" ]]; then
+    rm -f "$PACK_DIR"/*.tgz
+  fi
   set +e
   LOG="$(cd "$PNPM_PKG" && env -u ACTIONS_ID_TOKEN_REQUEST_URL \
     PATH="$SHIMS:$PATH" PACK_DIR="$PACK_DIR" GITHUB_STEP_SUMMARY="$WORK/summary" RUNNER_TEMP="$WORK" \
@@ -680,9 +682,19 @@ pnpm_staged_with() {
 run_pnpm_publish
 check "pnpm, dry-run true: packs with corepack pnpm@<version> pack --ignore-scripts --ignore-pnpmfile --json into PACK_DIR, with pnpm's tarball name" pnpm_packed
 
+# pnpm names @scope/a and scope-a alike: a second tarball of that name fails
+# rather than replacing the first.
+KEEP_PACKS=1 run_pnpm_publish
+check "pnpm, dry-run true: a tarball of the same name in PACK_DIR fails, and is kept" \
+  bash -c "(($STATUS != 0)) && grep -qF 'already has a tarball named like @test/npm-publish-modes' <<<\"\$1\" && test -f '$PNPM_TARBALL'" _ "$LOG"
+
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "pnpm, dry-run false with OIDC: packs outside PACK_DIR and stages with npm, with provenance" \
   pnpm_staged_with "npm $PNPM_STAGE_ARGS --provenance"
+# The second pair: stage-publish.sh's, around npm.
+# shellcheck disable=SC2016 # Expanded by the inner shell.
+check "pnpm, dry-run false: workflow commands are off while pnpm and npm run" \
+  bash -c '[[ "$(grep -c "^::stop-commands::[0-9a-f]\{32\}$" <<<"$1")" -eq 2 && "$(grep -c "^::[0-9a-f]\{32\}::$" <<<"$1")" -eq 2 ]]' _ "$LOG"
 
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=private
 check "pnpm, dry-run false in a private repository: no provenance" pnpm_staged_with "npm $PNPM_STAGE_ARGS"
@@ -751,12 +763,12 @@ check "pnpm: without sanitize.sh's package-manager output, fails" failed_with "S
 run_pnpm_main SANITIZED_PACKAGE_MANAGER=yarn
 check "pnpm: with sanitize.sh's output for Yarn, fails" failed_with "SANITIZED_PACKAGE_MANAGER is not 'pnpm'"
 
-for version in 11.28.12 12.6.0 10.30.0 11.0.0; do
+for version in 11.28.12 12.6.0 10.30.0 11.0.0 11.28.13-rc.0 12.7.0-beta.1; do
   pnpm_manifest 1.2.3 "pnpm@$version"
   run_pnpm_main
   check "pnpm $version fails" failed_with "pnpm 11.28.13 or later 11.x, or 12.7.0 or later is required. packageManager names pnpm $version."
 done
-for version in 11.28.13 11.29.0 12.7.0 13.0.0; do
+for version in 11.28.13 11.29.0 12.7.0 12.8.0-rc.0 13.0.0; do
   pnpm_manifest 1.2.3 "pnpm@$version"
   echo "$version" >"$WORK/pnpm-version"
   run_pnpm_main

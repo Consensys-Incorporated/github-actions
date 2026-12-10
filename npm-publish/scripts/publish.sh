@@ -144,7 +144,8 @@ if [[ "$DRY_RUN" == "false" ]]; then
       # tarball there as a dry run.
       publish_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-stage.XXXXXX")"
       tarball="$(pnpm_pack "$publish_dir")"
-      run_quoted "$script_path/stage-publish.sh" "$tarball"
+      # stage-publish.sh turns workflow commands off around npm itself.
+      "$script_path/stage-publish.sh" "$tarball"
       rm -rf -- "$publish_dir"
       ;;
   esac
@@ -164,6 +165,11 @@ case "$PACKAGE_MANAGER" in
     # new directory first.
     pack_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-pack.XXXXXX")"
     tarball="$(pnpm_pack "$pack_dir")"
+    # pnpm names both @scope/a and scope-a scope-a-<version>.tgz.
+    if [[ -e "$PACK_DIR/$(basename -- "$tarball")" ]]; then
+      echo "::error::$PACK_DIR already has a tarball named like $package_name's: another package's. Packages whose names differ only by an @ or a / can't be packed together."
+      exit 1
+    fi
     mv -- "$tarball" "$PACK_DIR/"
     tarball="$PACK_DIR/$(basename -- "$tarball")"
     rm -rf -- "$pack_dir"

@@ -113,7 +113,8 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
      another registry than `https://registry.npmjs.org`, then delete those `.npmrc` files (a
      `registry` without a scope is an install mirror, and is ignored);
    - rewrite `pnpm-workspace.yaml` with only `packages`, `catalog` and `catalogs`, dropping every
-     setting, such as config dependencies and pnpmfiles;
+     setting, such as config dependencies and pnpmfiles, and fail if a package's directory, or one
+     between it and the root, has a `pnpm-workspace.yaml` of its own;
    - fail if a public package's `publishConfig` sets another registry (`registry` or
      `@<scope>:registry`), a `//<host>/:` setting, or `directory`, or if a package other than the
      root sets `packageManager` or `devEngines.packageManager`;
@@ -139,7 +140,8 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    - pnpm: it packs with the root's pnpm version, as
      `corepack pnpm@<version> pack --ignore-scripts --ignore-pnpmfile --json`, which replaces
      `workspace:` and `catalog:` ranges with versions, and fails unless the tarball has the
-     package's name and version and no such range left. With `dry-run: false`,
+     package's name and version and no such range left. pnpm names the tarballs of `@scope/a` and
+     `scope-a` alike, so a dry run with both fails. With `dry-run: false`,
      `scripts/stage-publish.sh` publishes the tarball with
      `npm stage publish --tag <tag> --ignore-scripts`, plus `--provenance` for a public
      repository.
