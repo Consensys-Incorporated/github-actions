@@ -4,6 +4,12 @@
 // CHANGELOG.md has no entry linking the pull request. Ported from
 // MetaMask/github-tools src/changelog-check.mts.
 //
+// The workspace packages are the directories with a package.json that match
+// the workspace patterns: the `packages` list in pnpm-workspace.yaml if the
+// root package.json's `packageManager` is pnpm, otherwise its `workspaces`
+// array (Yarn). With no patterns, the repository is a single package. See
+// README.md for the pattern rules.
+//
 // Usage: node check-changelog.js <repo-path> <base-branch> <pr-number>
 
 import { parseChangelog } from '@metamask/auto-changelog';
@@ -15,16 +21,26 @@ import semver from 'semver';
 
 import { analyzePackageJsonDiff } from './package-json-diff.ts';
 import type { PackageJsonChanges } from './package-json-diff.ts';
+import {
+  detectPackageManager,
+  findWorkspacePackages,
+  getPackageDir,
+  getPackageJsonWorkspacePatterns,
+  getPnpmWorkspacePatterns,
+} from './workspaces.ts';
 
 type PackageJson = {
-  workspaces?: unknown;
   private?: boolean;
-  version?: string;
 };
 
-type PackageInfo = { base: string; package: string };
+type ChangedPackage = { packageDir: string; newVersion?: string | undefined };
 
-type ChangedPackage = PackageInfo & { newVersion?: string | undefined };
+/**
+ * Lockfiles, ignored inside a package. A package has one when the workspace
+ * does not share a lockfile (pnpm's shared-workspace-lockfile=false, for
+ * example), and a change to it is not a change to the package's code.
+ */
+const LOCKFILE_NAMES = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
 
 /**
  * The token that resumes workflow commands, while they are stopped.
@@ -124,46 +140,58 @@ async function readRepoFile(repoPath: string, filePath: string): Promise<string>
 }
 
 /**
- * Gets the workspace patterns from the root package.json (array form only).
+ * Gets the workspace patterns. The package manager, from the root
+ * package.json's `packageManager` field, decides where they are read from:
+ * pnpm-workspace.yaml's `packages` for pnpm, the root package.json's
+ * `workspaces` array for Yarn.
  *
  * @param repoPath - The repository.
- * @returns The patterns, or an empty array.
+ * @returns The patterns, or an empty array for a single package.
  */
 async function getWorkspacePatterns(repoPath: string): Promise<string[]> {
   const content = await readRepoFile(repoPath, 'package.json');
-  const packageJson = JSON.parse(content) as PackageJson;
-  if (!Array.isArray(packageJson.workspaces)) {
-    return [];
+  const packageJson = JSON.parse(content) as Record<string, unknown>;
+  const packageManager = detectPackageManager(packageJson);
+  switch (packageManager) {
+    case 'yarn':
+      return getPackageJsonWorkspacePatterns(packageJson);
+    case 'pnpm': {
+      // pnpm ignores the field, so it can't say which packages are workspaces.
+      if (packageJson.workspaces !== undefined) {
+        throw new Error(
+          'package.json has a workspaces field, but its packageManager is pnpm, which reads workspaces only from pnpm-workspace.yaml. Move the patterns to the packages key of pnpm-workspace.yaml and remove the field.',
+        );
+      }
+      let workspaceContent: string;
+      try {
+        workspaceContent = await readRepoFile(repoPath, 'pnpm-workspace.yaml');
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+          return [];
+        }
+        throw error;
+      }
+      return getPnpmWorkspacePatterns(workspaceContent);
+    }
+    default:
+      throw new Error(`Unsupported package manager: ${String(packageManager satisfies never)}`);
   }
-  return packageJson.workspaces as string[];
 }
 
 /**
- * Maps a file to the workspace package containing it: for each pattern with a
- * `*`, the base is the prefix before the `*` and the package directory is the
- * next path segment.
+ * Lists the package.json files at HEAD, and those the pull request changes,
+ * which include the ones it deletes.
  *
- * @param filePath - Path relative to the repository root.
- * @param workspacePatterns - The workspace patterns.
- * @returns The base directory and package directory, or null.
+ * @param repoPath - The repository.
+ * @param changedFiles - The changed files.
+ * @returns Paths relative to the repository.
  */
-export function getPackageInfo(filePath: string, workspacePatterns: string[]): PackageInfo | null {
-  for (const pattern of workspacePatterns) {
-    const wildcardIndex = pattern.indexOf('*');
-    if (wildcardIndex === -1) {
-      continue;
-    }
-
-    const baseDir = pattern.substring(0, wildcardIndex);
-    if (filePath.startsWith(baseDir)) {
-      const remainingPath = filePath.substring(baseDir.length);
-      const nextSlashIndex = remainingPath.indexOf('/');
-      if (nextSlashIndex !== -1) {
-        return { base: baseDir, package: remainingPath.substring(0, nextSlashIndex) };
-      }
-    }
-  }
-  return null;
+function getPackageJsonPaths(repoPath: string, changedFiles: string[]): string[] {
+  const isPackageJson = (file: string): boolean => path.posix.basename(file) === 'package.json';
+  const atHead = git(repoPath, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'])
+    .split('\0')
+    .filter((file) => file !== '' && isPackageJson(file));
+  return [...new Set([...atHead, ...changedFiles.filter(isPackageJson)])];
 }
 
 /**
@@ -355,14 +383,14 @@ async function checkChangelogFile({
  * Finds the public packages with changes that need a changelog entry.
  *
  * @param files - Changed files.
- * @param workspacePatterns - Workspace patterns.
+ * @param packageDirs - The workspace package directories.
  * @param repoPath - The repository.
  * @param baseRef - The base branch.
  * @returns The changed packages.
  */
 async function getChangedPackages(
   files: string[],
-  workspacePatterns: string[],
+  packageDirs: string[],
   repoPath: string,
   baseRef: string,
 ): Promise<ChangedPackage[]> {
@@ -374,27 +402,21 @@ async function getChangedPackages(
       continue;
     }
 
-    const packageInfo = getPackageInfo(file, workspacePatterns);
-    if (!packageInfo) {
+    const packageDir = getPackageDir(file, packageDirs);
+    if (packageDir === null) {
       continue;
     }
 
-    // Keyed by directory: two workspace roots can hold packages with the
-    // same directory name.
-    const packageDir = path.join(packageInfo.base, packageInfo.package);
     let visibility = visibilityCache.get(packageDir);
     if (visibility === undefined) {
       const packageJsonPath = path.join(packageDir, 'package.json');
       visibility = await getPackageVisibility(repoPath, packageJsonPath);
       if (visibility === 'missing') {
-        // Only a package deleted by this pull request is skipped. Otherwise
-        // the directory was never a package: getPackageInfo maps a file to
-        // the first segment after the wildcard's prefix, which is the package
-        // directory only for `<root>/*` patterns (`packages/*/*` maps
-        // packages/group/foo/src/x.ts to packages/group).
+        // Every package directory has a package.json at HEAD or in the diff,
+        // so a missing one was deleted, unless it is a link to nothing.
         if (!isDeletedSinceBase(repoPath, packageJsonPath, baseRef)) {
           throw new Error(
-            `${file} maps to ${packageDir}, which has no package.json at the pull request head or the merge base. Only workspace patterns of the form <root>/* are supported.`,
+            `${file} is in ${packageDir}, whose package.json can't be read and is not deleted by the pull request.`,
           );
         }
         console.log(`Skipping ${packageDir}: its package.json was deleted`);
@@ -409,7 +431,8 @@ async function getChangedPackages(
       file.match(/\.(test|spec)\./u) ||
       file.includes('__tests__/') ||
       file.includes('/docs/') ||
-      file.endsWith('CHANGELOG.md')
+      file.endsWith('CHANGELOG.md') ||
+      LOCKFILE_NAMES.has(path.posix.basename(file))
     ) {
       continue;
     }
@@ -449,7 +472,7 @@ async function getChangedPackages(
 
     const existing = changedPackages.get(packageDir);
     changedPackages.set(packageDir, {
-      ...packageInfo,
+      packageDir,
       newVersion: existing?.newVersion ?? newVersion,
     });
   }
@@ -492,9 +515,13 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
+  const packageDirs = findWorkspacePackages(
+    workspacePatterns,
+    getPackageJsonPaths(fullRepoPath, changedFiles),
+  );
   const changedPackages = await getChangedPackages(
     changedFiles,
-    workspacePatterns,
+    packageDirs,
     fullRepoPath,
     baseRef,
   );
@@ -504,15 +531,14 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const results = await Promise.all(
-    changedPackages.map(async (pkg) => {
-      const packageDir = path.join(pkg.base, pkg.package);
+    changedPackages.map(async ({ packageDir, newVersion }) => {
       const changelogPath = path.join(packageDir, 'CHANGELOG.md');
       try {
         await checkChangelogFile({
           repoPath: fullRepoPath,
           changelogPath,
           prNumber,
-          packageVersion: pkg.newVersion ?? null,
+          packageVersion: newVersion ?? null,
         });
         console.log(`CHANGELOG.md for ${packageDir} has been correctly updated.`);
         return true;

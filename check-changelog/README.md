@@ -51,15 +51,37 @@ number) into `target-repo/` with full history, and compared with the merge base 
 `origin/<base-branch>`. GitHub mirrors every pull request's head into the base repository under
 that ref, so this works for pull requests from forks too.
 
-**Monorepo** (root `package.json` has a `workspaces` array):
+The package manager comes from the `packageManager` field of the root `package.json`, as in
+[`node-checkout-and-setup`](../node-checkout-and-setup): `pnpm@…` is pnpm, and `yarn@…`, no
+field, or a value that isn't a string is Yarn. Any other package manager, such as `npm@…`, fails
+the check. The workspace patterns come from:
 
-- Each changed file is mapped to a package through the workspace patterns that contain `*`: the
-  package directory is the prefix before the `*` plus the next path segment. Only patterns of the
-  form `<root>/*` are supported: a file that maps to a directory with no `package.json` at either
-  the pull request head or the merge base (as with a `packages/*/*` pattern) fails the check.
+- **pnpm:** the `packages` list in `pnpm-workspace.yaml`. A missing file, a file with no
+  `packages` key (only settings or a catalog), or `packages: []` means a single package. The check
+  fails if the root `package.json` also has a `workspaces` field, which pnpm ignores.
+- **Yarn:** the root `package.json`'s `workspaces` array. `pnpm-workspace.yaml` is ignored. The
+  object form (`"workspaces": {"packages": [...]}`) is not read, so such a repository is checked
+  as a single package.
+
+**Monorepo** (at least one workspace pattern):
+
+- The workspace packages are the directories that have a `package.json` at the pull request head
+  (or one the pull request deletes) and that the patterns match. The repository root and
+  directories under `node_modules/` are never packages. pnpm's other manifest formats,
+  `package.yaml` and `package.json5`, are not read.
+  - `*` matches one path segment and `**` any number, so `packages/**` includes nested packages
+    such as `packages/group/foo`. A pattern without wildcards, such as `tools/cli`, matches only
+    that directory. Wildcards don't match names that start with `.`.
+  - A pattern that starts with `!` excludes the directories it matches, wherever it is in the
+    list. `!packages/group/**` excludes `packages/group` and everything below it.
+  - No directory is excluded by default: `packages/*` matches `packages/test`.
+- Each changed file belongs to the deepest package that contains it: with packages at
+  `packages/group` and `packages/group/foo`, a change in `packages/group/foo` needs an entry only
+  in `packages/group/foo/CHANGELOG.md`.
 - Ignored: files under `.github/workflows/`, files outside any package, private packages, packages
   whose `package.json` the pull request deletes, `*.test.*` and `*.spec.*` files, `__tests__/` and
-  `/docs/` paths, and `CHANGELOG.md` files.
+  `/docs/` paths, `CHANGELOG.md` files, and lockfiles (`pnpm-lock.yaml`, `yarn.lock` and
+  `package-lock.json`) inside a package, as with pnpm's `shared-workspace-lockfile=false`.
 - A change to a package's own `package.json` (not a nested one) is ignored if only its `version`
   changed, only its `devDependencies` changed (with or without a version change), or the version
   went down (a revert).
@@ -67,8 +89,19 @@ that ref, so this works for pull requests from forks too.
   version is checked instead of `Unreleased`; that section must exist.
 - Every changed package is checked and every failure reported.
 
-**Single package** (no `workspaces`): the root `CHANGELOG.md`'s `Unreleased` section must link
-the pull request.
+**Single package** (no workspace patterns): the root `CHANGELOG.md`'s `Unreleased` section must
+link the pull request.
+
+The pattern rules follow pnpm's. Yarn's are the same (checked against the source of Yarn 4.19),
+except for one case: Yarn doesn't search a directory that a `!` pattern excludes when the
+pattern's last segment has no wildcards, so it also excludes the directories below it. With
+`packages/**` and `!packages/group`, Yarn excludes `packages/group/foo` but this check includes
+it. Write `!packages/group/**` to exclude both with either package manager. Yarn 1 was not
+checked.
+
+A change to a `catalog:` entry in `pnpm-workspace.yaml`, or to Yarn `resolutions`, changes what a
+package's dependencies resolve to without changing a file in the package, so it needs no changelog
+entry.
 
 In the `package.json` diff, the `devDependencies` block starts at a `"devDependencies":` line and
 ends at the first following line (unchanged, removed or added) that starts with `}`. If several
@@ -76,15 +109,18 @@ ends at the first following line (unchanged, removed or added) that starts with 
 
 ## Implementation
 
-The check script is `scripts/check-changelog.ts`. The action runs `dist/check-changelog.js`, an
-unminified esbuild bundle of the script with `semver` and `@metamask/auto-changelog`'s
-`parseChangelog` (without the package's CLI dependencies). The bundled packages' licenses are in
-`dist/LICENSES.txt`.
+The check script is `scripts/check-changelog.ts`, and `scripts/workspaces.ts` finds the workspace
+packages. The action runs `dist/check-changelog.js`, an unminified esbuild bundle of the scripts
+with `semver`, `yaml` (to read `pnpm-workspace.yaml`), `picomatch` (to match workspace patterns)
+and `@metamask/auto-changelog`'s `parseChangelog` (without the package's CLI dependencies). The
+bundled packages' licenses are in `dist/LICENSES.txt`.
 
 Nothing is installed at run time; all dependencies are devDependencies, used only to build,
 typecheck and test. The build fails if the bundle imports anything but `node:` built-ins, since
 esbuild leaves an unresolvable import in place without a warning and the action has no
-`node_modules` to load it from.
+`node_modules` to load it from. It also fails if the bundle calls `require()`, which throws in an
+ESM bundle; the build turns a dependency's `require()` of a Node.js built-in (as in `yaml`) into an
+import.
 
 ## Security
 
@@ -106,7 +142,7 @@ esbuild leaves an unresolvable import in place without a warning and the action 
 cd check-changelog
 npm ci --ignore-scripts
 npm run typecheck
-npm test              # unit tests of the package.json diff analysis
+npm test              # unit tests of the package.json diff analysis and the workspace matching
 npm run build         # rebuilds dist/check-changelog.js and dist/LICENSES.txt
 test/fixtures.sh      # end-to-end runs of dist/check-changelog.js against fixture git repositories
 ```

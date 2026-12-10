@@ -13,10 +13,13 @@
   "devDependencies": {
     "@metamask/auto-changelog": "^7.0.1",
     "@types/node": "^24.0.0",
+    "@types/picomatch": "^4.0.3",
     "@types/semver": "^7.7.0",
     "esbuild": "0.28.2",
+    "picomatch": "^4.0.7",
     "semver": "^7.7.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "yaml": "^2.9.1"
   },
   "engines": {
     "node": ">=24.2"
