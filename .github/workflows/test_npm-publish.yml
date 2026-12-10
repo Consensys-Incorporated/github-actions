@@ -651,7 +651,7 @@ jobs:
           fi
           failed=0
           for pattern in \
-            'http fetch GET 200 https://[^ ]*[?&]audience=npm%3Aregistry\.npmjs\.org' \
+            'http fetch GET https://[^ ]*[?&]audience=npm%3Aregistry\.npmjs\.org 200 ' \
             'http fetch POST [0-9]+ https://registry\.npmjs\.org/-/npm/v1/oidc/token/exchange/package/@types%2fnode' \
             'oidc Failed token exchange request' \
             'Staging to https://registry\.npmjs\.org/ with tag next .*\(dry-run\)'; do
