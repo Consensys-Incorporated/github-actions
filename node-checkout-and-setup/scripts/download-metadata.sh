@@ -137,7 +137,7 @@ lockfile_available="false"
 pnpm_workspace_path=""
 pnpm_workspace_missing="false"
 if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" ]]; then
-  detected="$("$ACTION_PATH/scripts/detect-package-manager.sh" "$package_json_path")"
+  detected="$("$ACTION_PATH/../shared/scripts/detect-package-manager.sh" "$package_json_path")"
   read -r package_manager lockfile <<<"$detected"
 
   # hashFiles() only sees the workspace, so the files in the cache key (the
