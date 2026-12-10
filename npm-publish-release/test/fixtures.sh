@@ -1039,6 +1039,16 @@ test_pnpm_errors() {
   run_prepare "$dir" "$dir.existing-tags"
   expect_prepare_failure "pnpm monorepo without release.config.json fails" "release.config.json not found"
 
+  dir="$WORK/pnpm-no-package-manager"
+  (pnpm_monorepo_fixture "$dir" && jq 'del(.packageManager)' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "pnpm-workspace.yaml without packageManager fails" "doesn't name pnpm in packageManager"
+
+  dir="$WORK/npm-package-manager"
+  (monorepo_fixture "$dir" && jq '. + {packageManager: "npm@11.0.0"}' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "unsupported packageManager fails with its error in the log" "::error::Unsupported packageManager 'npm'"
+
   dir="$WORK/pnpm-unsupported-pattern"
   (pnpm_monorepo_fixture "$dir" && printf 'packages:\n  - "packages/{a,b}"\n' >pnpm-workspace.yaml && commit_changes)
   run_prepare "$dir" "$dir.existing-tags"

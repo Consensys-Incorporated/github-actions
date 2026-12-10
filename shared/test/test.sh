@@ -81,10 +81,24 @@ EOF
   expect "detect-package-manager.sh: missing file" "yarn yarn.lock" "$("$SCRIPTS/detect-package-manager.sh" /nonexistent)"
 
   echo '{"packageManager":"npm@11.0.0"}' >"$file"
-  if "$SCRIPTS/detect-package-manager.sh" "$file" >/dev/null; then
+  local out
+  if out="$("$SCRIPTS/detect-package-manager.sh" "$file" 2>"$WORK/stderr")"; then
     fail "detect-package-manager.sh: npm fails"
+  elif [[ -z "$out" ]] && grep -qF "::error::Unsupported packageManager 'npm'" "$WORK/stderr"; then
+    pass "detect-package-manager.sh: npm fails, with the error on stderr"
   else
-    pass "detect-package-manager.sh: npm fails"
+    fail "detect-package-manager.sh: npm fails, with the error on stderr" "stdout: $out" "stderr: $(cat "$WORK/stderr")"
+  fi
+
+  # The name comes from the repository: the error keeps only [A-Za-z0-9._-] of
+  # it, so a newline in it can't start a workflow command.
+  printf '%s' '{"packageManager":"x\n::add-mask::secret@1"}' >"$file"
+  if "$SCRIPTS/detect-package-manager.sh" "$file" >/dev/null 2>"$WORK/stderr"; then
+    fail "detect-package-manager.sh: an injected workflow command fails"
+  else
+    expect "detect-package-manager.sh: an injected workflow command is stripped" \
+      "::error::Unsupported packageManager 'xadd-masksecret' in package.json. Supported: yarn, pnpm." \
+      "$(cat "$WORK/stderr")"
   fi
 }
 
@@ -124,11 +138,15 @@ test_yarn() {
     expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern" list yarn "$dir"
   done
 
-  # pnpm-workspace.yaml is not read for Yarn.
   jq -n '{name: "root", version: "1.0.0"}' >"$dir/package.json"
-  printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
   expect "yarn: no workspaces field is a single package" "single" "$(workspaces mode yarn "$dir")"
   expect "yarn: a single package lists the root" "." "$(workspaces list yarn "$dir")"
+
+  # A pnpm-workspace.yaml means the project is pnpm's, without packageManager.
+  printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
+  expect_failure "yarn: a pnpm-workspace.yaml fails" "doesn't name pnpm in packageManager" mode yarn "$dir"
+  expect_failure "yarn: a pnpm-workspace.yaml fails (list)" "doesn't name pnpm in packageManager" list yarn "$dir"
+  rm "$dir/pnpm-workspace.yaml"
 }
 
 # --- workspaces.sh: pnpm -----------------------------------------------------
@@ -191,6 +209,19 @@ test_pnpm() {
       "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
   done
 
+  # Patterns that name only the root, or only exclude, are a single package.
+  for content in 'packages:\n  - "."' 'packages:\n  - "./"\n  - "!foo"'; do
+    printf '%b\n' "$content" >"$dir/pnpm-workspace.yaml"
+    expect "pnpm: $(printf '%q' "$content") is a single package" "single ." \
+      "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
+  done
+
+  # A literal name that starts with "." works before any wildcard.
+  pkg "$dir/.config/pkg"
+  printf 'packages:\n  - .config/pkg\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: a literal leading name that starts with '.'" ". .config/pkg" "$(workspaces list pnpm "$dir")"
+  rm -r "$dir/.config"
+
   # Packages' own workspaces fields are ignored.
   printf 'packages:\n  - packages/a\n' >"$dir/pnpm-workspace.yaml"
   pkg "$dir/packages/a" '. + {workspaces: ["plugins/*"]}'
@@ -199,7 +230,7 @@ test_pnpm() {
 
   local pattern
   for pattern in '../other' 'packages/../x' '/abs' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' \
-    'packages/.*' 'packages//a' '!!packages/a'; do
+    'packages/.*' 'packages/*/.template' '**/.storybook' 'packages//a' '!!packages/a'; do
     printf 'packages:\n  - %s\n' "'$pattern'" >"$dir/pnpm-workspace.yaml"
     expect_failure "pnpm: rejects $pattern" "Unsupported pattern" list pnpm "$dir"
   done

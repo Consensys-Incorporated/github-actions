@@ -78,19 +78,21 @@ Steps:
 
 1. Read the root `package.json`: `version` (must be valid SemVer) and `repository.url` (must be
    `https:` or `git+https:`). Its `packageManager` field names the package manager: `pnpm@…` for
-   pnpm, `yarn@…` or none for Yarn. Any other package manager fails.
+   pnpm, `yarn@…` or none for Yarn. Any other package manager fails, and so does a project
+   without the field that has a `pnpm-workspace.yaml`.
 2. Decide between a single package and a monorepo, and list the workspaces, without running the
    package manager:
    - **Yarn**: a monorepo if the root `package.json` has a `workspaces` field. Workspaces are
      listed root first, as `yarn workspaces list` does. Patterns may be `<dir>/*` or literal
      paths; anything else (`**`, braces, `..`) fails. Nested workspaces are followed.
    - **pnpm**: a monorepo if the root `pnpm-workspace.yaml` has a non-empty `packages` list. No
-     file, no `packages` (for example a file with only settings or a catalog) or `packages: []`
-     means a single package. Only that file is read, with yq: packages' own `workspaces` fields
+     file, no `packages` (for example a file with only settings or a catalog), `packages: []`, or
+     a list with only `.` and `!` patterns means a single package. Only that file is read, with yq: packages' own `workspaces` fields
      are not followed, and a `workspaces` field in the root `package.json` fails. Patterns may
      use `*` and `**` or be exact paths; a pattern that starts with `!` excludes what it matches,
-     wherever it is in the list. As in pnpm, nothing is excluded by default. Other patterns
-     (braces, `?`, `[…]`, `..`) fail. Workspaces are listed root first, then sorted.
+     wherever it is in the list. As in pnpm, there are no default ignores such as `test`, but
+     wildcards skip `node_modules`, symbolic links and names that start with `.`. Other patterns
+     (braces, `?`, `[…]`, `..`, a name that starts with `.` after a wildcard) fail. Workspaces are listed root first, then sorted.
    - Both are implemented in the shared [`workspaces.sh`](../shared/scripts/workspaces.sh), whose
      usage text has the details.
 3. **Single package**: the notes are the body of the `## [<version>]` section of `CHANGELOG.md`,

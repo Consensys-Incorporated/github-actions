@@ -69,9 +69,11 @@ Three actions release packages from a push, each in its own job, in this order:
    `{"versioningStrategy": "independent"}`, and every changelog needs `## [<version>]` headings;
    Changesets' `## <version>` headings are not accepted.
 3. [`npm-publish`](npm-publish) publishes to npm, with OIDC, every public package whose version
-   is not there yet. Run it with `dry-run: true` in one job, then with `dry-run: false` in a job
-   with `id-token: write`, typically in an environment such as `npm-publish`. Neither job installs
-   or builds: build in another job and restore the output as an artifact.
+   is not there yet. It supports Yarn projects only for now; pnpm support is tracked in
+   [#68](https://github.com/Consensys-Incorporated/github-actions/issues/68). Run it with
+   `dry-run: true` in one job, then with `dry-run: false` in a job with `id-token: write`,
+   typically in an environment such as `npm-publish`. Neither job installs or builds: build in
+   another job and restore the output as an artifact.
 
 Only `IS_RELEASE` passes between these jobs. The other two read the versions from the checked-out
 release commit, and `npm-publish` also restores the build output from a build job.
