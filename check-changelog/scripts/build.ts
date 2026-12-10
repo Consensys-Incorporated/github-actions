@@ -10,6 +10,7 @@
 import { build } from 'esbuild';
 import type { Plugin } from 'esbuild';
 import fs from 'node:fs/promises';
+import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +34,31 @@ const parseChangelogOnly: Plugin = {
   },
 };
 
+/**
+ * Replaces a `require()` of a Node.js built-in with a bundled module that
+ * re-exports it from its `node:` name, so the bundle imports it statically.
+ * yaml's Node.js build calls `require('process')` and `require('buffer')`,
+ * which esbuild would otherwise leave as calls to its own `require`, which
+ * throws in an ESM bundle.
+ */
+const builtinRequires: Plugin = {
+  name: 'builtin-requires',
+  setup(pluginBuild) {
+    const builtins = new Set(builtinModules.map((name) => name.replace(/^node:/u, '')));
+    pluginBuild.onResolve({ filter: /.*/ }, (args) => {
+      const name = args.path.replace(/^node:/u, '');
+      if (args.kind !== 'require-call' || !builtins.has(name)) {
+        return undefined;
+      }
+      return { path: name, namespace: 'node-builtin' };
+    });
+    pluginBuild.onLoad({ filter: /.*/, namespace: 'node-builtin' }, (args) => ({
+      contents: `export * from 'node:${args.path}';\nexport { default } from 'node:${args.path}';\n`,
+      loader: 'js',
+    }));
+  },
+};
+
 // Empty dist/ first, so that a stale file there shows up in the CI check that
 // the committed dist/ matches a fresh build.
 await fs.rm(DIST, { recursive: true, force: true });
@@ -53,22 +79,26 @@ const result = await build({
       '// Licenses of the bundled packages are in LICENSES.txt.',
     ].join('\n'),
   },
-  plugins: [parseChangelogOnly],
+  plugins: [parseChangelogOnly, builtinRequires],
   metafile: true,
   logLevel: 'warning',
 });
 
 // esbuild leaves an import it cannot resolve (e.g. a dynamic import in a try
 // block) in the bundle without a warning, and the action has no
-// node_modules at run time, so the bundle may import only Node built-ins.
+// node_modules at run time, so the bundle may import only Node built-ins. It
+// may not require() anything either: esbuild's require throws in an ESM
+// bundle.
 const runtimeImports = Object.values(result.metafile.outputs).flatMap(
   (output) => output.imports,
 );
-const nonBuiltins = runtimeImports.filter(({ path: specifier }) => !specifier.startsWith('node:'));
-if (nonBuiltins.length > 0) {
-  const list = nonBuiltins.map(({ path: specifier, kind }) => `  ${specifier} (${kind})`);
+const unloadable = runtimeImports.filter(
+  ({ path: specifier, kind }) => !specifier.startsWith('node:') || kind === 'require-call',
+);
+if (unloadable.length > 0) {
+  const list = unloadable.map(({ path: specifier, kind }) => `  ${specifier} (${kind})`);
   throw new Error(
-    `The bundle imports modules other than node: built-ins at run time, which the action cannot load:\n${list.join('\n')}`,
+    `The bundle imports modules other than node: built-ins, or requires modules, at run time, which the action cannot load:\n${list.join('\n')}`,
   );
 }
 

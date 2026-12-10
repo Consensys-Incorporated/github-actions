@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Run with: npm test (in check-changelog/)
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  createWorkspaceMatcher,
+  detectPackageManager,
+  findWorkspacePackages,
+  getPackageDir,
+  getPackageJsonWorkspacePatterns,
+  getPnpmWorkspacePatterns,
+} from '../scripts/workspaces.ts';
+
+describe('detectPackageManager', () => {
+  it('detects pnpm', () => {
+    assert.equal(detectPackageManager({ packageManager: 'pnpm@12.26.0' }), 'pnpm');
+  });
+
+  it('detects Yarn', () => {
+    assert.equal(detectPackageManager({ packageManager: 'yarn@4.16.0' }), 'yarn');
+  });
+
+  it('defaults to Yarn without the field', () => {
+    assert.equal(detectPackageManager({}), 'yarn');
+  });
+
+  it('defaults to Yarn when the field is not a string', () => {
+    assert.equal(detectPackageManager({ packageManager: 42 }), 'yarn');
+  });
+
+  it('rejects any other package manager', () => {
+    assert.throws(
+      () => detectPackageManager({ packageManager: 'npm@11.0.0' }),
+      /Unsupported packageManager 'npm' in package\.json\. Supported: yarn, pnpm\./u,
+    );
+  });
+});
+
+describe('getPackageJsonWorkspacePatterns', () => {
+  it('reads the workspaces array', () => {
+    assert.deepEqual(getPackageJsonWorkspacePatterns({ workspaces: ['packages/*'] }), [
+      'packages/*',
+    ]);
+  });
+
+  it('returns no patterns without a workspaces array', () => {
+    assert.deepEqual(getPackageJsonWorkspacePatterns({}), []);
+    assert.deepEqual(getPackageJsonWorkspacePatterns({ workspaces: { packages: ['a/*'] } }), []);
+  });
+
+  it('rejects a pattern that is not a string', () => {
+    assert.throws(
+      () => getPackageJsonWorkspacePatterns({ workspaces: ['packages/*', 1] }),
+      /The workspaces field in package\.json must be a list of strings\./u,
+    );
+  });
+});
+
+describe('getPnpmWorkspacePatterns', () => {
+  it('reads the packages list', () => {
+    assert.deepEqual(
+      getPnpmWorkspacePatterns("packages:\n  - 'packages/**'\n  - '!packages/x'\n  - tools/cli\n"),
+      ['packages/**', '!packages/x', 'tools/cli'],
+    );
+  });
+
+  it('returns no patterns for a file without packages', () => {
+    assert.deepEqual(getPnpmWorkspacePatterns('catalog:\n  react: ^19.0.0\n'), []);
+  });
+
+  it('returns no patterns for packages: []', () => {
+    assert.deepEqual(getPnpmWorkspacePatterns('packages: []\n'), []);
+  });
+
+  it('returns no patterns for an empty file', () => {
+    assert.deepEqual(getPnpmWorkspacePatterns(''), []);
+    assert.deepEqual(getPnpmWorkspacePatterns('# comment only\n'), []);
+  });
+
+  it('rejects packages that is not a list of strings', () => {
+    assert.throws(
+      () => getPnpmWorkspacePatterns('packages: packages/*\n'),
+      /The packages key in pnpm-workspace\.yaml must be a list of strings\./u,
+    );
+    assert.throws(
+      () => getPnpmWorkspacePatterns('packages:\n  - a: b\n'),
+      /must be a list of strings/u,
+    );
+  });
+
+  it('rejects a file that is not a mapping', () => {
+    assert.throws(() => getPnpmWorkspacePatterns('- packages/*\n'), /must be a mapping/u);
+  });
+
+  it('rejects invalid YAML', () => {
+    assert.throws(() => getPnpmWorkspacePatterns('packages: [\n'));
+  });
+});
+
+describe('createWorkspaceMatcher', () => {
+  it('matches * one level deep', () => {
+    const matches = createWorkspaceMatcher(['packages/*']);
+    assert.equal(matches('packages/a'), true);
+    assert.equal(matches('packages/a/b'), false);
+    assert.equal(matches('packages'), false);
+  });
+
+  it('matches ** at any depth, with no default ignores', () => {
+    const matches = createWorkspaceMatcher(['packages/**']);
+    assert.equal(matches('packages/a'), true);
+    assert.equal(matches('packages/grp/b'), true);
+    assert.equal(matches('packages/test'), true);
+    assert.equal(matches('packages/n/x/test/y'), true);
+    assert.equal(matches('other/a'), false);
+  });
+
+  it('matches an exact path only', () => {
+    const matches = createWorkspaceMatcher(['tools/cli']);
+    assert.equal(matches('tools/cli'), true);
+    assert.equal(matches('tools/cli/sub'), false);
+    assert.equal(matches('tools/cl'), false);
+  });
+
+  it('applies ! patterns wherever they are in the list', () => {
+    for (const patterns of [
+      ['packages/*', '!packages/x'],
+      ['!packages/x', 'packages/*'],
+    ]) {
+      const matches = createWorkspaceMatcher(patterns);
+      assert.equal(matches('packages/x'), false, patterns.join(', '));
+      assert.equal(matches('packages/a'), true, patterns.join(', '));
+    }
+  });
+
+  it('excludes a subtree with a ! pattern ending in /**', () => {
+    const matches = createWorkspaceMatcher(['packages/**', '!packages/grp/**']);
+    assert.equal(matches('packages/grp'), false);
+    assert.equal(matches('packages/grp/b'), false);
+    assert.equal(matches('packages/a'), true);
+  });
+
+  it('excludes only the directory a ! pattern without wildcards names', () => {
+    const matches = createWorkspaceMatcher(['packages/**', '!packages/grp']);
+    assert.equal(matches('packages/grp'), false);
+    assert.equal(matches('packages/grp/b'), true);
+  });
+
+  it('ignores a leading ./ and trailing slashes', () => {
+    const matches = createWorkspaceMatcher(['./packages/*/', '!./packages/x/']);
+    assert.equal(matches('packages/a'), true);
+    assert.equal(matches('packages/x'), false);
+  });
+
+  it('matches nothing with only ! patterns', () => {
+    assert.equal(createWorkspaceMatcher(['!packages/x'])('packages/a'), false);
+  });
+});
+
+describe('findWorkspacePackages', () => {
+  const packageJsonPaths = [
+    'package.json',
+    'packages/a/package.json',
+    'packages/grp/package.json',
+    'packages/grp/b/package.json',
+    'packages/excluded/package.json',
+    'packages/a/node_modules/dep/package.json',
+    'packages/a/schema-package.json',
+    'tools/cli/package.json',
+    'tools/other/package.json',
+  ];
+
+  it('keeps the directories with a package.json that the patterns match', () => {
+    assert.deepEqual(
+      findWorkspacePackages(['!packages/excluded', 'packages/**', 'tools/cli'], packageJsonPaths),
+      ['packages/a', 'packages/grp', 'packages/grp/b', 'tools/cli'],
+    );
+  });
+
+  it('never includes the root or node_modules', () => {
+    assert.deepEqual(findWorkspacePackages(['**'], packageJsonPaths), [
+      'packages/a',
+      'packages/excluded',
+      'packages/grp',
+      'packages/grp/b',
+      'tools/cli',
+      'tools/other',
+    ]);
+  });
+});
+
+describe('getPackageDir', () => {
+  const packageDirs = ['packages/grp', 'packages/grp/b', 'packages/pub', 'tools/cli'];
+
+  it('maps a file to the deepest package containing it', () => {
+    assert.equal(getPackageDir('packages/grp/b/src/index.ts', packageDirs), 'packages/grp/b');
+    assert.equal(getPackageDir('packages/grp/src/index.ts', packageDirs), 'packages/grp');
+    assert.equal(getPackageDir('tools/cli/package.json', packageDirs), 'tools/cli');
+  });
+
+  it('matches whole path segments only', () => {
+    assert.equal(getPackageDir('packages/pub-two/index.ts', packageDirs), null);
+  });
+
+  it('returns null for a file outside any package', () => {
+    assert.equal(getPackageDir('README.md', packageDirs), null);
+    assert.equal(getPackageDir('packages/index.ts', packageDirs), null);
+  });
+});
