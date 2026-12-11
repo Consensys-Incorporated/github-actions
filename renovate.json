@@ -15,7 +15,8 @@
     "**/__fixtures__/**",
     "**/.mise/locks/**",
     "**/.config/mise/locks/**",
-    "node-checkout-and-setup/test-fixture/**"
+    "node-checkout-and-setup/test-fixture/**",
+    "node-checkout-and-setup/test-fixture-pnpm/**"
   ],
   "dependencyDashboard": false,
   "customManagers": [

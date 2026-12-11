@@ -1,8 +1,14 @@
 # node-checkout-and-setup
 
-For Yarn 4 projects: checks out the repository (unless the workspace is already a git repository),
-sets up Node.js and Corepack, and runs `yarn --immutable`, retrying up to 5 times. Optionally
-caches `node_modules`.
+For Yarn 4 and pnpm projects: checks out the repository (unless the workspace is already a git
+repository), sets up Node.js and Corepack, and installs dependencies with `yarn --immutable` or
+`pnpm install --frozen-lockfile`, retrying up to 5 times. Optionally caches `node_modules`.
+
+The package manager comes from the `packageManager` field of the root `package.json`: `pnpm@<version>`
+selects pnpm, and `yarn@<version>` or no field selects Yarn. Unless `skip-install`, any other value
+fails. Corepack installs the version given there, so pnpm projects need no `pnpm/action-setup`
+step. For pnpm, the runner needs [`yq`](https://github.com/mikefarah/yq) (as on GitHub-hosted
+runners) to read `pnpm-workspace.yaml`.
 
 Ported from
 [`MetaMask/action-checkout-and-setup`](https://github.com/MetaMask/action-checkout-and-setup) v3.
@@ -49,8 +55,8 @@ jobs:
 | `force-setup`              | `false`  | With `cache-node-modules`, prepare the workspace even if the cache already has an entry.                                                          |
 | `ref`                      | trigger  | Branch, tag or SHA to check out. No effect, with a warning, if the workspace is already a git repository.                                         |
 | `persist-credentials`      | `false`  | Leave the job token in `.git/config`, for later steps that push with it. No effect, with a warning, if the workspace is already a git repository. |
-| `skip-install`             | `false`  | Check out and set up Node.js only. No Yarn command runs and no cache is used.                                                                     |
-| `skip-allow-scripts`       | `false`  | Do not run `yarn allow-scripts` after restoring `node_modules` from the cache.                                                                    |
+| `skip-install`             | `false`  | Check out and set up Node.js only. No package manager command runs and no cache is used.                                                          |
+| `skip-allow-scripts`       | `false`  | Do not run `yarn allow-scripts` after restoring `node_modules` from the cache. Yarn only.                                                         |
 
 ## Outputs
 
@@ -62,36 +68,57 @@ jobs:
 
 ## Behavior
 
-1. Get `.nvmrc`, `yarn.lock` and `package.json`, to find the Node.js version and cache paths:
-   - If the workspace is not a git repository (has no `.git`), download `.nvmrc`, `yarn.lock` and
-     `package.json` from the requested ref, as needed and unless already in the workspace: from
-     `raw.githubusercontent.com` for a public repository, otherwise with `gh api` and the job
-     token. `yarn.lock` is written to the workspace root, and the checkout overwrites it.
+1. Get `.nvmrc`, `package.json`, the lockfile (`yarn.lock` or `pnpm-lock.yaml`) and, for pnpm,
+   `pnpm-workspace.yaml`, to find the Node.js version, package manager, cache paths and cache key.
+   The files other than `.nvmrc` are read only in a low-risk job that installs:
+   - If the workspace is not a git repository (has no `.git`), download them from the requested
+     ref, as needed and unless already in the workspace: from `raw.githubusercontent.com` for a
+     public repository, otherwise with `gh api` and the job token. The lockfile and
+     `pnpm-workspace.yaml` are written to the workspace root, where the cache key can hash them,
+     and the checkout overwrites them. If `package.json` can't be downloaded, the cache paths
+     fall back as below and the lookup in step 2 uses Yarn's key; step 3 then reads the real
+     package manager.
    - In a workspace that is already a git repository, nothing is downloaded: its files belong to
      the commit checked out, which may differ from `ref` or the triggering commit. Without
      `node-version`, the action fails there if there is no `.nvmrc`.
-   - Without a root `package.json`, the cache paths fall back to `**/node_modules` (as when a
-     download fails), and unless `skip-install`, the action fails at the check in step 3.
+   - Without a root `package.json` or, for pnpm, when `pnpm-workspace.yaml` can't be downloaded,
+     the workspace patterns are not known. The cache paths then fall back to every `node_modules`
+     outside another `node_modules` (`**/node_modules`, `!**/node_modules/**/node_modules`), plus
+     `.yarn/install-state.gz`. Without a root `package.json`, unless `skip-install`, the action
+     then fails at the check in step 3.
 2. With `cache-node-modules` in a low-risk job, look up the cache key without downloading. On a
    hit, the job's purpose (warming the cache) is met and the remaining steps are skipped.
 3. If the workspace is not a git repository, check out `ref` with `fetch-depth: 1` and
    `persist-credentials`. Otherwise leave the workspace as it is, and warn if `ref` (which then has
-   no effect) or `persist-credentials: true` is given. Unless `skip-install`, fail if there is no
-   root `yarn.lock` or `package.json`. Set up Node.js and run `corepack enable`.
+   no effect) or `persist-credentials: true` is given. Unless `skip-install`, read the package
+   manager from the checked-out `package.json`, and fail if there is no root `package.json` or no
+   lockfile for that package manager. Set up Node.js and run `corepack enable`.
 4. Low-risk: restore `node_modules` from the cache. On a hit, run `yarn allow-scripts` if it is
-   installed. On a miss, restore Yarn's download cache with `actions/setup-node` and install.
+   installed (Yarn only). On a miss, restore Yarn's download cache or pnpm's store with
+   `actions/setup-node` and install.
 5. High-risk: install, with no cache.
 6. With `cache-node-modules` and a cache miss, save `node_modules`.
 
-The cache key is `node-modules-<os>-<arch>-<node version>-<hash of yarn.lock>`, as upstream. The
-cached paths are `.yarn/install-state.gz`, `node_modules` and
-`<workspace pattern>/node_modules`.
+The cache key is `node-modules-<os>-<arch>-<node version>-<hash>`. For Yarn the hash is of
+`yarn.lock`, as upstream. For pnpm it is of `pnpm-lock.yaml` and `pnpm-workspace.yaml`, because
+pnpm's build-script allowlist (`onlyBuiltDependencies` and the like) can be in
+`pnpm-workspace.yaml` and is not in the lockfile.
+The cached paths are `node_modules` and `<workspace pattern>/node_modules`, plus
+`.yarn/install-state.gz` for Yarn. Yarn's workspace patterns come from `package.json`; pnpm's come
+from `pnpm-workspace.yaml`, without its negated patterns.
+
+For pnpm, the cached `node_modules` holds the packages themselves (under `node_modules/.pnpm`), so
+a restored workspace works without pnpm's store. pnpm runs the build scripts it allows during the
+install, and their results are cached with `node_modules`; nothing runs again after a restore.
+An allowlist in the `pnpm` field of `package.json` is not in the key: after changing it there,
+also change `pnpm-lock.yaml` or `pnpm-workspace.yaml`, or the jobs keep the old cache.
 
 ## Security
 
 - High-risk jobs never read from or write to the Actions cache, so a cache poisoned by a
   pull-request run cannot reach a job with write tokens or publish credentials.
-- `skip-install: true` runs no repository code beyond what Corepack needs to provision Yarn.
+- `skip-install: true` runs no repository code: it reads no `packageManager` and runs no package
+  manager. `corepack enable` only installs Corepack's shims.
 - When the action checks out, it leaves the job token out of `.git/config` unless
   `persist-credentials: true`. In a workspace already checked out, `.git/config` stays as the
   earlier checkout set it (`actions/checkout` persists the token by default).
