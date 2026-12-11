@@ -14,12 +14,12 @@ export type PackageManager = 'yarn' | 'pnpm';
 
 /**
  * A valid `packageManager` value, in the format Corepack requires:
- * `<name>@<version>` with an exact version (`X.Y.Z`, optionally
- * `-<prerelease>`), optionally followed by `+<hash>`. The repository's shell
- * scripts apply the same rule.
+ * `<name>@<version>` with an exact SemVer version (`X.Y.Z` without leading
+ * zeros, optionally `-<prerelease>` with non-empty dot-separated
+ * identifiers), optionally followed by `+<hash>`.
  */
 const PACKAGE_MANAGER_PATTERN =
-  /^(?:yarn|pnpm)@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+  /^(?:yarn|pnpm)@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z.-]+)?$/u;
 
 /**
  * Reduces repository text to `[A-Za-z0-9._-]` before it goes into a message,
@@ -48,11 +48,11 @@ export function detectPackageManager(packageJson: Record<string, unknown>): Pack
       'The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as "packageManager": "pnpm@<version>" or "packageManager": "yarn@<version>".',
     );
   }
-  const name = field.split('@')[0] ?? '';
+  // The name as the error shows it: with whitespace or control characters
+  // around `yarn`, the value is malformed, not another package manager.
+  const name = toSafeText(field.split('@')[0] ?? '');
   if (name !== 'yarn' && name !== 'pnpm') {
-    throw new Error(
-      `Unsupported packageManager '${toSafeText(name)}' in package.json. Supported: yarn, pnpm.`,
-    );
+    throw new Error(`Unsupported packageManager '${name}' in package.json. Supported: yarn, pnpm.`);
   }
   if (!PACKAGE_MANAGER_PATTERN.test(field)) {
     throw new Error(

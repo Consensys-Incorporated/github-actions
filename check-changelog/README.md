@@ -34,7 +34,8 @@ When migrating from an earlier version, drop `head-ref` and `repo` from existing
 **Breaking change:** the root `package.json` must have a `packageManager` field, such as
 `"packageManager": "yarn@4.19.0"` or `"packageManager": "pnpm@12.26.0"`. Earlier versions read a
 repository without one as Yarn; now the check fails there. See
-[What is checked](#what-is-checked).
+[What is checked](#what-is-checked). The field is read from the pull request's head, so a pull
+request opened before the field was added keeps failing until its branch is updated.
 
 ## Inputs
 
@@ -58,8 +59,8 @@ that ref, so this works for pull requests from forks too.
 
 The package manager comes from the `packageManager` field of the root `package.json`, which is
 required: `pnpm@<version>` is pnpm and `yarn@<version>` is Yarn. The value must have the format
-Corepack requires, `<name>@<version>` with an exact version (`X.Y.Z`, optionally `-<prerelease>`),
-optionally followed by `+<hash>`, such as `pnpm@12.26.0` or `yarn@4.19.0+sha512.…`. The check fails
+Corepack requires, `<name>@<version>` with an exact SemVer version (`X.Y.Z` without leading zeros,
+optionally `-<prerelease>`), optionally followed by `+<hash>`, such as `pnpm@12.26.0` or `yarn@4.19.0+sha512.…`. The check fails
 if the field is missing or isn't a string, if it has no exact version (a bare `pnpm`, `pnpm@12` or
 a range), or if it names any other package manager, such as `npm@…`. The workspace patterns come
 from:
