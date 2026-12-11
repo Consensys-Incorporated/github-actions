@@ -433,7 +433,7 @@ jobs:
             exit 1
           fi
 
-          source actions-repo/npm-publish/scripts/environment.sh
+          PACKAGE_MANAGER=yarn source actions-repo/npm-publish/scripts/environment.sh
           failed=0
           for entry in \
             npmRegistryServer=https://registry.npmjs.org \

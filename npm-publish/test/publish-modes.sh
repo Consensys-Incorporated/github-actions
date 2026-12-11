@@ -806,6 +806,11 @@ run_pnpm_main
 check "pnpm: packageManager with a hash: packs as pnpm@<version>+<hash>, for Corepack to check" \
   bash -c "(($STATUS == 0)) && grep -q '^pnpm pack' '$WORK/shim.log'"
 reset_pnpm_shims
+# Build metadata that isn't a hash is dropped.
+pnpm_manifest 1.2.3 'pnpm@12.26.0+build5'
+run_pnpm_main
+check "pnpm: packageManager with build metadata that isn't a hash: packs as pnpm@<version>" \
+  bash -c "(($STATUS == 0)) && grep -q '^pnpm pack' '$WORK/shim.log'"
 # detect-package-manager.sh rejects it before it reaches a command line; its
 # own tests cover the format.
 pnpm_manifest 1.2.3 'pnpm@12.26.0 --help'
