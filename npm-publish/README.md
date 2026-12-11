@@ -112,10 +112,10 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    For pnpm, on the packages that `pnpm-workspace.yaml` lists (as
    [`shared/scripts/workspaces.sh`](../shared/scripts/workspaces.sh) reads it, like
    `npm-publish-release`), or the root alone:
-   - fail if a public package's `.npmrc`, the root's, or one in a directory between them, sets the
-     package's scope's registry to another registry than `https://registry.npmjs.org`, then
-     delete those `.npmrc` files (a `registry` without a scope is an install mirror, and is
-     ignored);
+   - fail if the root's `.npmrc` sets a public package's scope's registry to another registry than
+     `https://registry.npmjs.org`, then delete it (a `registry` without a scope is an install
+     mirror, and is ignored); fail if a package's directory, or one between it and the root, has
+     an `.npmrc`;
    - rewrite `pnpm-workspace.yaml` with only `packages`, `catalog` and `catalogs`, dropping every
      setting, such as config dependencies and pnpmfiles, and fail if a package's directory, or one
      between it and the root, has a `pnpm-workspace.yaml` of its own;
@@ -164,9 +164,9 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    and upload the tarballs and reports as the `npm-publish-dry-run-<sha>` artifact.
 
 On a reused (self-hosted) runner, the Sanitize step's changes outlast the job: it doesn't restore
-`~/.yarnrc.yml`, the lifecycle scripts it removed from the checkout's manifests, or the `.npmrc`
-files and `pnpm-workspace.yaml` settings it removed, or remove the generated `.yarnrc-<random>.yml`
-from the checkout's parent directory.
+`~/.yarnrc.yml`, the lifecycle scripts it removed from the checkout's manifests, or the root's
+`.npmrc` and the `pnpm-workspace.yaml` settings it removed, or remove the generated
+`.yarnrc-<random>.yml` from the checkout's parent directory.
 
 ## New packages
 

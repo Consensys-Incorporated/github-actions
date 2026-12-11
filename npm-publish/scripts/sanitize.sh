@@ -37,11 +37,12 @@
 # `npm_config_*` variables, and npm publishes the tarball (stage-publish.sh).
 # For pnpm, this script also:
 #
-# 1. Rejects a public package whose `.npmrc` (the root's, the package's, or
-#    one in a directory between them) sets the registry of the package's
-#    scope to another registry than `https://registry.npmjs.org`, as for
-#    `publishConfig.registry`; then deletes every such `.npmrc`. A `registry` setting without a scope is a
-#    mirror for installs, and is ignored, as Yarn's `npmRegistryServer` is.
+# 1. Rejects the root's `.npmrc` if it sets the registry of a public
+#    package's scope to another registry than `https://registry.npmjs.org`,
+#    as for `publishConfig.registry`; then deletes it. A `registry` setting
+#    without a scope is a mirror for installs, and is ignored, as Yarn's
+#    `npmRegistryServer` is. Rejects an `.npmrc` in a package's directory or
+#    between it and the root.
 # 2. Rewrites `pnpm-workspace.yaml` with only its `packages`, `catalog` and
 #    `catalogs`, which packing needs, with aliases resolved. Every other
 #    setting is dropped, config dependencies and pnpmfile settings among
@@ -159,12 +160,12 @@ check_package_manager() {
   fi
 }
 
-# check_npmrc <file> <scope>: fails if the .npmrc <file> sets the registry of
+# check_npmrc <scope>: fails if the root's .npmrc sets the registry of
 # <scope> (e.g. @example) to anything but https://registry.npmjs.org. Lines
 # are `key = value`, optionally quoted; `;` and `#` start comments. A value
 # with a ${VARIABLE} isn't npm's registry either.
 check_npmrc() {
-  local file="$1" scope="$2" line key value
+  local scope="$1" line key value
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" == *=* ]] || continue
@@ -177,27 +178,26 @@ check_npmrc() {
     # npm and pnpm match scopes case-insensitively.
     if [[ "${key,,}" == "${scope,,}:registry" ]] &&
       [[ "$value" != "https://registry.npmjs.org" && "$value" != "https://registry.npmjs.org/" ]]; then
-      echo "::error::\"$file\" sets the registry of $scope, a published package's scope, to $(jq --null-input --compact-output --arg value "$value" '$value'). Only \"https://registry.npmjs.org\" is supported."
+      echo "::error::\".npmrc\" sets the registry of $scope, a published package's scope, to $(jq --null-input --compact-output --arg value "$value" '$value'). Only \"https://registry.npmjs.org\" is supported."
       exit 1
     fi
-  done <"$file"
+  done <.npmrc
 }
 
 sanitize_pnpm() {
-  local locations location dirs dir manifest problem scopes scope npmrc sanitized
+  local locations location dirs dir file manifest problem scopes scope sanitized
   # Errors are printed to stderr as ::error:: commands.
   locations="$("$shared_scripts/workspaces.sh" list pnpm .)"
 
   # Each package's directory and the directories between it and the root, the
-  # root included, once each. workspaces.sh rejects a location with a control
+  # root excluded, once each. workspaces.sh rejects a location with a control
   # character.
   dirs="$(
     while IFS= read -r location; do
       dir="$location"
-      echo "$dir"
       while [[ "$dir" != "." ]]; do
-        dir="$(dirname -- "$dir")"
         echo "$dir"
+        dir="$(dirname -- "$dir")"
       done
     done <<<"$locations" | LC_ALL=C sort -u
   )"
@@ -212,28 +212,29 @@ sanitize_pnpm() {
 
   # pnpm uses the pnpm-workspace.yaml nearest to the directory it runs in, so
   # one in a package's directory, or in a directory between it and the root,
-  # would replace the root's, which is rewritten below.
+  # would replace the root's, which is rewritten below. An .npmrc there could
+  # set the registry or other settings for the package; only the root's,
+  # checked and deleted below, is supported.
   while IFS= read -r dir; do
-    if [[ "$dir" != "." ]] && [[ -e "$dir/pnpm-workspace.yaml" || -L "$dir/pnpm-workspace.yaml" ]]; then
-      echo "::error::\"$dir/pnpm-workspace.yaml\" is not supported: only the root's pnpm-workspace.yaml is."
-      exit 1
-    fi
+    [[ -n "$dir" ]] || continue
+    for file in pnpm-workspace.yaml .npmrc; do
+      if [[ -e "$dir/$file" || -L "$dir/$file" ]]; then
+        echo "::error::\"$dir/$file\" is not supported: only the root's $file is."
+        exit 1
+      fi
+    done
   done <<<"$dirs"
 
-  # .npmrc files: the root's, each package's, and any between them.
-  while IFS= read -r dir; do
-    npmrc="$dir/.npmrc"
-    if [[ -d "$npmrc" && ! -L "$npmrc" ]]; then
-      echo "::error::\"$npmrc\" is a directory."
-      exit 1
-    fi
-    if [[ -f "$npmrc" ]]; then
-      while IFS= read -r scope; do
-        [[ -n "$scope" ]] && check_npmrc "$npmrc" "$scope"
-      done <<<"$scopes"
-    fi
-    rm -f -- "$npmrc"
-  done <<<"$dirs"
+  if [[ -d .npmrc && ! -L .npmrc ]]; then
+    echo "::error::\".npmrc\" is a directory."
+    exit 1
+  fi
+  if [[ -f .npmrc ]]; then
+    while IFS= read -r scope; do
+      [[ -n "$scope" ]] && check_npmrc "$scope"
+    done <<<"$scopes"
+  fi
+  rm -f .npmrc
 
   if [[ -f pnpm-workspace.yaml ]]; then
     # workspaces.sh checked that yq is mikefarah yq v4 and that the file has
