@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests for the shared scripts: detect-package-manager.sh and workspaces.sh.
+# Tests for the shared scripts: require-tools.sh, detect-package-manager.sh
+# and workspaces.sh.
 # The pnpm tests need mikefarah yq v4 on PATH.
 #
 # Usage: shared/test/test.sh
@@ -70,6 +71,39 @@ UNSUPPORTED_PATTERNS=(
   'packages/.*' '!**/test' '!!packages/a' 'packages/!a' '../other' 'packages/../x' 'packages/./a' '/abs'
   'packages//a' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' 'packages/@(a)' 'packages\a'
 )
+
+# --- require-tools.sh --------------------------------------------------------
+
+test_require_tools() {
+  if (
+    # shellcheck source=SCRIPTDIR/../scripts/require-tools.sh
+    source "$SCRIPTS/require-tools.sh" test
+    local ok=true version
+    bash_version_supported 3 && ok=false
+    bash_version_supported 4 && ok=false
+    bash_version_supported 5 || ok=false
+    bash_version_supported 6 || ok=false
+    for version in jq-1.7 jq-1.7.1 jq-1.8.0 jq-1.10 jq-2.0; do
+      jq_version_supported "$version" || ok=false
+    done
+    for version in jq-1.6 jq-1.5rc2 "jq version 1.7" "" gojq; do
+      jq_version_supported "$version" && ok=false
+    done
+    [[ "$ok" == true ]]
+  ); then
+    pass "require-tools.sh: bash 5 and jq 1.7 or later"
+  else
+    fail "require-tools.sh: bash 5 and jq 1.7 or later"
+  fi
+
+  local dir="$WORK/old-jq"
+  mkdir -p "$dir/bin"
+  printf '#!/usr/bin/env bash\necho jq-1.6\n' >"$dir/bin/jq"
+  chmod +x "$dir/bin/jq"
+  expect "require-tools.sh: an older jq fails" \
+    "FAIL: ::error::workspaces.sh needs jq 1.7 or later; jq on PATH is 'jq-1.6'. Use a runner image with jq 1.7 or later, such as ubuntu-24.04, or install it first." \
+    "$(PATH="$dir/bin:$PATH" workspaces list yarn "$dir")"
+}
 
 # --- detect-package-manager.sh -----------------------------------------------
 
@@ -368,6 +402,7 @@ if ! yq --version 2>/dev/null | grep -q 'mikefarah/yq.* version v\?4\.'; then
   exit 1
 fi
 
+test_require_tools
 test_detect_package_manager
 test_yarn
 test_pnpm

@@ -20,11 +20,12 @@ at run time.
   `contents: write`.
 - The release targets the release commit (`release-commit`, by default `github.sha`) and the tags
   go on `HEAD`, so the action fails before creating anything if they differ.
-- It needs only bash 4.2 or later, git, jq, `gh` and openssl, and for pnpm projects with a
-  `pnpm-workspace.yaml` [mikefarah yq](https://github.com/mikefarah/yq) v4. GitHub-hosted runners
-  provide all of them; no Node.js or install. The action does not install yq, and fails if it is
-  missing or is another yq. On a self-hosted macOS runner, `/bin/bash` is 3.2: put a newer bash
-  first on `PATH`, or the action fails at its first step.
+- It needs only bash 5 or later, jq 1.7 or later, git, `gh` and openssl, and for pnpm projects
+  with a `pnpm-workspace.yaml` [mikefarah yq](https://github.com/mikefarah/yq) v4. GitHub-hosted
+  runners from ubuntu-24.04 on provide all of them; no Node.js or install. The action does not
+  install them, and fails at its first step if bash or jq is older, or if yq is missing or is
+  another yq. On a self-hosted macOS runner, `/bin/bash` is 3.2: put a newer bash first on
+  `PATH`.
 - Nothing from the repository may run earlier in the job: no install, build or repository script.
   While the job holds a `contents: write` token, such code could change what later steps run
   (through `$GITHUB_ENV` or `$GITHUB_PATH`) or the files this action reads. Build and publish in
@@ -40,6 +41,9 @@ at run time.
   with a leading `!`. To migrate, replace `**` and other globs with a `<dir>/*` per directory
   level that holds packages, or with exact paths: `packages/**` becomes, for example,
   `packages/*` and `packages/nested/*`.
+- **Breaking change:** the action needs bash 5 and jq 1.7 or later. ubuntu-22.04 has jq 1.6 and
+  is not supported: run the job on `ubuntu-24.04` or `ubuntu-latest`, or install a newer jq
+  before the action.
 - **Breaking change:** with Yarn, `workspaces` must be an array, such as
   `"workspaces": ["packages/*"]`. To migrate from `"workspaces": {"packages": [...]}`, move the
   list up to `workspaces`.

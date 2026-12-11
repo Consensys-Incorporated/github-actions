@@ -5,20 +5,9 @@
 # them runs a package manager or Node.js: the job holds a token with
 # contents: write.
 
-# bash_version_supported <major> <minor>
-#
-# Succeeds for bash 4.2 or later, which the shared workspaces.sh requires too.
-# The scripts use associative arrays (4.0).
-bash_version_supported() {
-  (($1 > 4 || ($1 == 4 && $2 >= 2)))
-}
-
-# Checked before anything else, so that an older bash (such as macOS's
-# /bin/bash 3.2) fails with this message rather than partway through.
-if ! bash_version_supported "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"; then
-  echo "::error::npm-publish-release needs bash 4.2 or later; this is bash $BASH_VERSION. On macOS, install a newer bash and put it first on PATH." >&2
-  exit 1
-fi
+# Checked before anything else: bash 5 or later and jq 1.7 or later.
+# shellcheck source=SCRIPTDIR/../../shared/scripts/require-tools.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../shared/scripts/require-tools.sh" npm-publish-release
 
 # The repository's shared scripts (detect-package-manager.sh, workspaces.sh).
 # `uses: <owner>/<repo>/npm-publish-release@<ref>` downloads the whole

@@ -42,8 +42,8 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
   with notes from the changelog, and tags each released package in a monorepo. Supports Yarn and
   pnpm workspaces, with exact-path and `<dir>/*` patterns, and requires the root `package.json`'s
-  `packageManager` field; pnpm workspaces need mikefarah yq v4, which GitHub-hosted runners
-  provide.
+  `packageManager` field. Needs bash 5 and jq 1.7 or later (not ubuntu-22.04), and for pnpm
+  workspaces mikefarah yq v4, which GitHub-hosted runners provide.
 - [`renovatebot`](renovatebot): runs Renovate with a GitHub App.
 - [`slack-notify`](slack-notify/action.yml): posts a notification to a Slack channel.
 
@@ -66,7 +66,8 @@ Three actions release packages from a push, each in its own job, in this order:
    its `IS_RELEASE` output as a job output, and run the jobs below only if it is `'true'`.
 2. [`npm-publish-release`](npm-publish-release) creates the GitHub release `v<version>` and, in a
    monorepo, pushes a `<name>@<version>` tag per released package. Its job has
-   `contents: write`, and nothing from the repository may run in it. The root `package.json`
+   `contents: write`, and nothing from the repository may run in it. It needs bash 5 and jq 1.7
+   or later, so not ubuntu-22.04. The root `package.json`
    must name the package manager in its `packageManager` field, such as `"yarn@4.19.0"` or
    `"pnpm@12.26.0"`. It finds a monorepo's packages in the `workspaces` array of `package.json`
    (Yarn) or in `pnpm-workspace.yaml` (pnpm); patterns may only be exact paths and `<dir>/*`,

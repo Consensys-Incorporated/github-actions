@@ -301,21 +301,6 @@ expect_prepare_failure() {
 
 install_shims "$WORK/shims"
 
-# --- bash_version_supported --------------------------------------------------
-
-test_bash_version() {
-  local ok=true
-  bash_version_supported 3 2 && ok=false
-  bash_version_supported 4 1 && ok=false
-  bash_version_supported 4 2 || ok=false
-  bash_version_supported 5 0 || ok=false
-  if [[ "$ok" == true ]]; then
-    pass "bash_version_supported: 4.2 or later"
-  else
-    fail "bash_version_supported: 4.2 or later"
-  fi
-}
-
 # --- changelog_section -------------------------------------------------------
 
 test_changelog_section() {
@@ -1105,7 +1090,6 @@ test_pnpm_single() {
   done
 }
 
-test_bash_version
 test_changelog_section
 test_monorepo
 test_missing_section
