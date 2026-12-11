@@ -38,7 +38,10 @@ request opened before the field was added keeps failing until its branch is upda
 **Breaking change:** workspace patterns may only be directory paths (`tools/cli`) or directory
 paths followed by `/*` (`packages/*`), either optionally starting with `!` (see
 [What is checked](#what-is-checked)). Replace `**` and other glob syntax: for example,
-`packages/**` with `packages/*` plus a `<dir>/*` pattern for each directory of nested packages.
+`packages/**` with `packages/*` plus a `<dir>/*` pattern for each directory of nested packages,
+and an exclusion such as `!**/test/**` with a `!` pattern for each directory to exclude. Like the
+`packageManager` field, the patterns are read from the pull request's head, so an open pull request
+fails until its branch is updated.
 
 **Breaking change:** with Yarn, the root `package.json`'s `workspaces` field must be an array of
 strings. The object form, `"workspaces": {"packages": [...]}`, used to be ignored (the repository
@@ -94,8 +97,8 @@ from:
     list.
   - Any other pattern fails the check, naming the pattern: `**`, a `*` that is not the whole
     last segment (`packages/*/src`, `packages/foo-*`), other glob syntax (`?`, `[...]`, `{...}`,
-    `(...)`, `\`), and empty, `.` or `..` segments. A leading `./` and trailing slashes are
-    allowed.
+    `(...)`, `\`, a `!` anywhere but at the start), a leading `/`, and empty, `.` or `..`
+    segments. A leading `./` and trailing slashes are allowed.
   - No directory is excluded by default: `packages/*` matches `packages/test`.
 - Each changed file belongs to the deepest package that contains it: with packages at
   `packages/group` and `packages/group/foo`, a change in `packages/group/foo` needs an entry only
@@ -118,14 +121,11 @@ from:
 `packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull request.
 Other patterns that match no package fail the check.
 
-The supported patterns match what they match in pnpm. They match the same in Yarn (checked
-against the source of Yarn 4.19), except for one case: Yarn doesn't search a directory that a
-`!` pattern without a wildcard excludes, so it also excludes the directories below it. With
-`packages/*`, `packages/group/*` and `!packages/group`, Yarn excludes `packages/group/foo` but
-this check includes it. Add `!packages/group/*` to exclude it with either package manager. Also
-unlike Yarn, the
-check doesn't follow nested workspaces: a `workspaces` field in a package's own `package.json` is
-not read. Yarn 1 was not checked.
+The supported patterns match the directories they match in pnpm and in Yarn 4, with one known
+exception: in Yarn, `!<dir>/*` also excludes a directory under `<dir>` whose name starts with `.`
+and that another pattern lists by its exact path; this check, like pnpm, includes it. Unlike
+Yarn, the check doesn't follow nested workspaces: a `workspaces` field in a package's own
+`package.json` is not read. Yarn 1 was not checked.
 
 A change to a `catalog:` entry in `pnpm-workspace.yaml`, or to Yarn `resolutions`, changes what a
 package's dependencies resolve to without changing a file in the package, so it needs no changelog
@@ -139,8 +139,9 @@ ends at the first following line (unchanged, removed or added) that starts with 
 
 The check script is `scripts/check-changelog.ts`, and `scripts/workspaces.ts` finds the workspace
 packages. The action runs `dist/check-changelog.js`, an unminified esbuild bundle of the scripts
-with `semver`, `yaml` (to read `pnpm-workspace.yaml`) and `@metamask/auto-changelog`'s `parseChangelog` (without the package's CLI dependencies). The
-bundled packages' licenses are in `dist/LICENSES.txt`.
+with `semver`, `yaml` (to read `pnpm-workspace.yaml`) and `@metamask/auto-changelog`'s
+`parseChangelog` (without the package's CLI dependencies). The bundled packages' licenses are in
+`dist/LICENSES.txt`.
 
 Nothing is installed at run time; all dependencies are devDependencies, used only to build,
 typecheck and test. The build fails if the bundle imports anything but `node:` built-ins, since

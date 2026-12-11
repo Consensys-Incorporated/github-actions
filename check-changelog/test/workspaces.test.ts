@@ -306,6 +306,11 @@ describe('createWorkspaceMatcher', () => {
       'packages/../a',
       '../a',
       '/packages/a',
+      '/',
+      '//',
+      './/',
+      '!/',
+      'packages/a!b',
     ]) {
       assert.throws(
         () => createWorkspaceMatcher(['packages/*', pattern]),
