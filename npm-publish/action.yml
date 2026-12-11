@@ -40,7 +40,7 @@ runs:
           exit 1
         fi
 
-    - name: Sanitize Yarn configuration
+    - name: Sanitize package manager configuration
       id: sanitize
       shell: bash
       env:
@@ -78,6 +78,7 @@ runs:
         ENV: ''
         YARN_IGNORE_PATH: '1'
         YARN_RC_FILENAME: ${{ steps.sanitize.outputs.yarn-rc-filename }}
+        SANITIZED_PACKAGE_MANAGER: ${{ steps.sanitize.outputs.package-manager }}
         PUBLISH_NPM_TAG: ${{ inputs.npm-tag }}
         DRY_RUN: ${{ inputs.dry-run }}
         REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
