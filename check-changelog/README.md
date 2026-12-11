@@ -40,6 +40,10 @@ paths followed by `/*` (`packages/*`), either optionally starting with `!` (see
 [What is checked](#what-is-checked)). Replace `**` and other glob syntax: for example,
 `packages/**` with `packages/*` plus a `<dir>/*` pattern for each directory of nested packages.
 
+**Breaking change:** with Yarn, the root `package.json`'s `workspaces` field must be an array of
+strings. The object form, `"workspaces": {"packages": [...]}`, used to be ignored (the repository
+was checked as a single package) and now fails the check: use `"workspaces": [...]`.
+
 ## Inputs
 
 All inputs are optional and default to values from the `pull_request` event.
@@ -71,9 +75,10 @@ from:
 - **pnpm:** the `packages` list in `pnpm-workspace.yaml`. A missing file, a file with no
   `packages` key (only settings or a catalog), or `packages: []` means a single package. The root
   `package.json`'s `workspaces` field is ignored, as pnpm ignores it.
-- **Yarn:** the root `package.json`'s `workspaces` array. `pnpm-workspace.yaml` is ignored. The
-  object form (`"workspaces": {"packages": [...]}`) is not read, so such a repository is checked
-  as a single package.
+- **Yarn:** the root `package.json`'s `workspaces` field, which must be an array of strings if
+  present. No `workspaces` field, or an empty array, means a single package. The object form
+  (`"workspaces": {"packages": [...]}`) and any other value fail the check.
+  `pnpm-workspace.yaml` is ignored.
 
 **Monorepo** (the workspace patterns match at least one package):
 

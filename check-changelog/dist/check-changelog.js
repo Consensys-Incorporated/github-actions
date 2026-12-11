@@ -10375,10 +10375,16 @@ function toPatterns(value, source) {
   return value;
 }
 function getPackageJsonWorkspacePatterns(packageJson) {
-  if (!Array.isArray(packageJson.workspaces)) {
+  const { workspaces } = packageJson;
+  if (workspaces === void 0) {
     return [];
   }
-  return toPatterns(packageJson.workspaces, "The workspaces field in package.json");
+  if (typeof workspaces === "object" && workspaces !== null && !Array.isArray(workspaces)) {
+    throw new Error(
+      'The workspaces field in package.json must be a list of strings. The object form, {"packages": [...]}, is not supported: make the packages list the value of workspaces.'
+    );
+  }
+  return toPatterns(workspaces, "The workspaces field in package.json");
 }
 function getPnpmWorkspacePatterns(content) {
   const manifest = (0, import_yaml.parse)(content);
