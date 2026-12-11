@@ -31,10 +31,8 @@ pull request's content.
 
 When migrating from an earlier version, drop `head-ref` and `repo` from existing calls.
 
-**Breaking change:** the root `package.json` must have a `packageManager` field, such as
-`"packageManager": "yarn@4.19.0"` or `"packageManager": "pnpm@12.26.0"`. Earlier versions read a
-repository without one as Yarn; now the check fails there. See
-[What is checked](#what-is-checked). The field is read from the pull request's head, so a pull
+**Breaking change:** add a `packageManager` field to the root `package.json` (see
+[What is checked](#what-is-checked)). The field is read from the pull request's head, so a pull
 request opened before the field was added keeps failing until its branch is updated.
 
 ## Inputs
@@ -58,16 +56,16 @@ number) into `target-repo/` with full history, and compared with the merge base 
 that ref, so this works for pull requests from forks too.
 
 The package manager comes from the `packageManager` field of the root `package.json`, which is
-required: `pnpm@<version>` is pnpm and `yarn@<version>` is Yarn. The value must have the format
-Corepack requires, `<name>@<version>` with an exact SemVer version (`X.Y.Z` without leading zeros,
-optionally `-<prerelease>`), optionally followed by `+<hash>`, such as `pnpm@12.26.0` or `yarn@4.19.0+sha512.…`. The check fails
-if the field is missing or isn't a string, if it has no exact version (a bare `pnpm`, `pnpm@12` or
-a range), or if it names any other package manager, such as `npm@…`. The workspace patterns come
+required: `pnpm@<version>` is pnpm and `yarn@<version>` is Yarn. The value must be
+`<name>@<version>` with an exact SemVer version, optionally followed by `+<hash>`, such as
+`pnpm@12.26.0` or `yarn@4.19.0+sha512.…`; URL specs are not supported. The check fails if the
+field is missing or isn't a string, if it has no exact version (a bare `pnpm`, `pnpm@12` or a
+range), or if it names any other package manager, such as `npm@…`. The workspace patterns come
 from:
 
 - **pnpm:** the `packages` list in `pnpm-workspace.yaml`. A missing file, a file with no
-  `packages` key (only settings or a catalog), or `packages: []` means a single package. The check
-  fails if the root `package.json` also has a `workspaces` field, which pnpm ignores.
+  `packages` key (only settings or a catalog), or `packages: []` means a single package. The root
+  `package.json`'s `workspaces` field is ignored, as pnpm ignores it.
 - **Yarn:** the root `package.json`'s `workspaces` array. `pnpm-workspace.yaml` is ignored. The
   object form (`"workspaces": {"packages": [...]}`) is not read, so such a repository is checked
   as a single package.
@@ -95,8 +93,9 @@ from:
   `packages/group`.
 - Ignored: files under `.github/workflows/`, files outside any package, private packages, packages
   whose `package.json` the pull request deletes, `*.test.*` and `*.spec.*` files, `__tests__/` and
-  `/docs/` paths, `CHANGELOG.md` files, and lockfiles (`pnpm-lock.yaml`, `yarn.lock` and
-  `package-lock.json`) inside a package, as with pnpm's `shared-workspace-lockfile=false`.
+  `/docs/` paths, `CHANGELOG.md` files, and lockfiles (`pnpm-lock.yaml`, `yarn.lock`,
+  `package-lock.json`, `npm-shrinkwrap.json` and `bun.lock`) inside a package, as with pnpm's
+  `shared-workspace-lockfile=false`.
 - A change to a package's own `package.json` (not a nested one) is ignored if only its `version`
   changed, only its `devDependencies` changed (with or without a version change), or the version
   went down (a revert).
@@ -104,16 +103,17 @@ from:
   version is checked instead of `Unreleased`; that section must exist.
 - Every changed package is checked and every failure reported.
 
-**Single package** (no workspace patterns, or patterns that match no package other than the root,
-such as `packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull
-request.
+**Single package** (no workspace patterns, or patterns that name only the root, such as
+`packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull request.
+Other patterns that match no package fail the check.
 
 The pattern rules follow pnpm's. Yarn's are the same (checked against the source of Yarn 4.19),
 except for one case: Yarn doesn't search a directory that a `!` pattern excludes when the
 pattern's last segment has no wildcards, so it also excludes the directories below it. With
 `packages/**` and `!packages/group`, Yarn excludes `packages/group/foo` but this check includes
-it. Write `!packages/group/**` to exclude both with either package manager. Yarn 1 was not
-checked.
+it. Write `!packages/group/**` to exclude both with either package manager. Also unlike Yarn, the
+check doesn't follow nested workspaces: a `workspaces` field in a package's own `package.json` is
+not read. Yarn 1 was not checked.
 
 A change to a `catalog:` entry in `pnpm-workspace.yaml`, or to Yarn `resolutions`, changes what a
 package's dependencies resolve to without changing a file in the package, so it needs no changelog

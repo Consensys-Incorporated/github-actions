@@ -12122,27 +12122,28 @@ function analyzePackageJsonDiff(diffOutput) {
 var import_picomatch = __toESM(require_picomatch2(), 1);
 var import_yaml = __toESM(require_dist(), 1);
 import path from "node:path";
-var PACKAGE_MANAGER_PATTERN = /^(?:yarn|pnpm)@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z.-]+)?$/u;
+var PACKAGE_MANAGER_PATTERN = /^(yarn|pnpm)@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/u;
 function toSafeText(value) {
   return value.replace(/[^A-Za-z0-9._-]/gu, "");
 }
 function detectPackageManager(packageJson) {
-  const field = packageJson.packageManager;
+  const field = typeof packageJson === "object" && packageJson !== null && !Array.isArray(packageJson) ? packageJson.packageManager : void 0;
   if (typeof field !== "string" || field === "") {
     throw new Error(
       'The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as "packageManager": "pnpm@<version>" or "packageManager": "yarn@<version>".'
     );
   }
-  const name = toSafeText(field.split("@")[0] ?? "");
+  const match = PACKAGE_MANAGER_PATTERN.exec(field);
+  if (match) {
+    return match[1];
+  }
+  const name = toSafeText(field.split("@", 1)[0]);
   if (name !== "yarn" && name !== "pnpm") {
     throw new Error(`Unsupported packageManager '${name}' in package.json. Supported: yarn, pnpm.`);
   }
-  if (!PACKAGE_MANAGER_PATTERN.test(field)) {
-    throw new Error(
-      `The packageManager field in package.json must be ${name}@<version>, with an exact version (X.Y.Z, optionally -<prerelease>) and optionally +<hash>, as Corepack requires. Set it to, for example, "packageManager": "${name}@<version>".`
-    );
-  }
-  return name;
+  throw new Error(
+    `The packageManager field in package.json must be ${name}@<version>, with an exact SemVer version (URL specs are not supported), optionally followed by +<hash>. Set it to, for example, "packageManager": "${name}@<version>".`
+  );
 }
 function toPatterns(value, source) {
   if (!Array.isArray(value) || !value.every((pattern) => typeof pattern === "string")) {
@@ -12173,6 +12174,9 @@ function getPnpmWorkspacePatterns(content) {
 function toManifestPattern(pattern) {
   const dir = pattern.replace(/^(?:\.\/)+/u, "").replace(/\/+$/u, "");
   return dir === "" || dir === "." ? "package.json" : `${dir}/package.json`;
+}
+function namesOnlyRoot(patterns) {
+  return patterns.filter((pattern) => !pattern.startsWith("!")).every((pattern) => toManifestPattern(pattern) === "package.json");
 }
 function createWorkspaceMatcher(patterns) {
   const include = [];
@@ -12219,7 +12223,13 @@ function getPackageDir(filePath, packageDirs) {
 }
 
 // scripts/check-changelog.ts
-var LOCKFILE_NAMES = /* @__PURE__ */ new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]);
+var LOCKFILE_NAMES = /* @__PURE__ */ new Set([
+  "bun.lock",
+  "npm-shrinkwrap.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock"
+]);
 var stopToken;
 function stopCommands() {
   stopToken = randomUUID();
@@ -12270,11 +12280,6 @@ async function getWorkspacePatterns(repoPath) {
     case "yarn":
       return getPackageJsonWorkspacePatterns(packageJson);
     case "pnpm": {
-      if (packageJson.workspaces !== void 0) {
-        throw new Error(
-          "package.json has a workspaces field, but its packageManager is pnpm, which reads workspaces only from pnpm-workspace.yaml. Move the patterns to the packages key of pnpm-workspace.yaml and remove the field."
-        );
-      }
       let workspaceContent;
       try {
         workspaceContent = await readRepoFile(repoPath, "pnpm-workspace.yaml");
@@ -12515,7 +12520,10 @@ async function main(argv) {
     getPackageJsonPaths(fullRepoPath, changedFiles)
   );
   if (packageDirs.length === 0) {
-    console.log("The workspace patterns match no package other than the root.");
+    if (!namesOnlyRoot(workspacePatterns)) {
+      throw new Error("The workspace patterns match no package.");
+    }
+    console.log("The workspace patterns name only the root.");
     await checkSinglePackage();
     return;
   }

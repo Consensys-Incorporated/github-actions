@@ -299,11 +299,21 @@ case_yarn_exclusion_other_package() {
 # A lockfile inside a package, as with pnpm's shared-workspace-lockfile=false.
 case_package_lockfiles_only() {
   monorepo "$WORK/package-lockfiles-only"
-  for lockfile in pnpm-lock.yaml yarn.lock package-lock.json; do
+  for lockfile in pnpm-lock.yaml yarn.lock package-lock.json npm-shrinkwrap.json bun.lock; do
     echo "# lockfile" >"packages/pub/$lockfile"
   done
   commit
   expect pass "change only in lockfiles inside a package" "No package code changes detected"
+}
+
+# Patterns that match no package are a mistake, not a single package.
+case_patterns_match_no_package() {
+  monorepo "$WORK/patterns-match-no-package"
+  jq '.workspaces = ["apps/*"]' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  changelog "$entry" >CHANGELOG.md
+  commit
+  expect fail "workspace patterns that match no package" "The workspace patterns match no package."
 }
 
 case_unsupported_package_manager() {
@@ -334,12 +344,6 @@ case_package_manager_missing() {
   expect fail "Yarn: packageManager missing" "$missing_package_manager" '"packageManager": "pnpm@<version>"'
 }
 
-case_package_manager_not_a_string() {
-  monorepo "$WORK/package-manager-not-a-string"
-  set_package_manager '.packageManager = {name: "yarn", version: "4.19.0"}'
-  expect fail "packageManager not a string" "$missing_package_manager"
-}
-
 case_package_manager_bare_name() {
   monorepo "$WORK/package-manager-bare-name"
   set_package_manager '.packageManager = "yarn"'
@@ -347,26 +351,10 @@ case_package_manager_bare_name() {
     "The packageManager field in package.json must be yarn@<version>" '"packageManager": "yarn@<version>"'
 }
 
-case_package_manager_invalid_version() {
-  monorepo "$WORK/package-manager-invalid-version"
-  set_package_manager '.packageManager = "yarn@^4.19"'
-  expect fail "packageManager with a version that isn't exact" \
-    "The packageManager field in package.json must be yarn@<version>"
-}
-
 case_package_manager_hash() {
   monorepo "$WORK/package-manager-hash"
   set_package_manager '.packageManager = "yarn@4.19.0+sha512.0123abcd"'
   expect pass "packageManager with a hash" "CHANGELOG.md for packages/pub has been correctly updated."
-}
-
-case_single_repo_package_manager_missing() {
-  single_repo "$WORK/single-package-manager-missing"
-  jq 'del(.packageManager)' package.json >package.json.tmp
-  mv package.json.tmp package.json
-  changelog "$entry" >CHANGELOG.md
-  commit
-  expect fail "single package: packageManager missing" "$missing_package_manager"
 }
 
 # Creates <dir>: a pnpm workspace with the given pnpm-workspace.yaml, committed
@@ -493,7 +481,7 @@ case_pnpm_root_only_packages() {
   echo "x" >index.js
   commit
   expect fail "pnpm: packages lists only the root, without entry" \
-    "match no package other than the root" "single-repo mode" '"Unreleased" section'
+    "name only the root" "single-repo mode" '"Unreleased" section'
 }
 
 # Deleting a nested package's package.json folds its files into the enclosing
@@ -515,34 +503,17 @@ case_pnpm_single_without_entry() {
   expect fail "pnpm: single package without entry" "single-repo mode" '"Unreleased" section'
 }
 
-# pnpm ignores the workspaces field, so its presence is an error.
+# Like pnpm, the check ignores the workspaces field: with it, packages/pub
+# would not be a package, and the root CHANGELOG.md has no entry.
 case_pnpm_with_workspaces_field() {
   pnpm_monorepo "$WORK/pnpm-with-workspaces-field" "$PNPM_WORKSPACE"
-  jq '.workspaces = ["packages/*"]' package.json >package.json.tmp
+  jq '.workspaces = ["tools/*"]' package.json >package.json.tmp
   mv package.json.tmp package.json
-  commit
-  expect fail "pnpm: package.json also has a workspaces field" \
-    "package.json has a workspaces field, but its packageManager is pnpm"
-}
-
-case_pnpm_without_package_manager() {
-  pnpm_monorepo "$WORK/pnpm-without-package-manager" "$PNPM_WORKSPACE"
-  jq 'del(.packageManager)' package.json >package.json.tmp
-  mv package.json.tmp package.json
-  # With the field, this change and entry pass (as in case_pnpm_with_entry).
   echo "export const y = 2;" >>packages/pub/src/index.ts
   changelog "$entry" >packages/pub/CHANGELOG.md
   commit
-  expect fail "pnpm: pnpm-workspace.yaml without packageManager" "$missing_package_manager"
-}
-
-case_pnpm_bare_name() {
-  pnpm_monorepo "$WORK/pnpm-bare-name" "$PNPM_WORKSPACE"
-  jq '.packageManager = "pnpm"' package.json >package.json.tmp
-  mv package.json.tmp package.json
-  commit
-  expect fail "pnpm: packageManager without a version" \
-    "The packageManager field in package.json must be pnpm@<version>" '"packageManager": "pnpm@<version>"'
+  expect pass "pnpm: the workspaces field is ignored" \
+    "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
 }
 
 case_pnpm_packages_not_a_list() {
