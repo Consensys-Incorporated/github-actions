@@ -18,7 +18,7 @@
 # Environment: PACKAGE_MANAGER, PUBLISH_NPM_TAG, DRY_RUN,
 # ACTIONS_ID_TOKEN_REQUEST_URL, REPOSITORY_VISIBILITY, PACK_DIR (where to
 # write tarballs), GITHUB_STEP_SUMMARY; ROOT_YARN_VERSION for Yarn;
-# ROOT_PNPM_VERSION, and NPM_CLI with DRY_RUN=false, for pnpm.
+# ROOT_PNPM_VERSION for pnpm.
 
 set -euo pipefail
 
@@ -46,9 +46,6 @@ case "$PACKAGE_MANAGER" in
     ;;
   pnpm)
     : "${ROOT_PNPM_VERSION:?ROOT_PNPM_VERSION must be set}"
-    if [[ "$DRY_RUN" == "false" ]]; then
-      : "${NPM_CLI:?NPM_CLI must be set}"
-    fi
     # shellcheck source=SCRIPTDIR/pnpm.sh
     source "$script_path/pnpm.sh"
     # pnpm packs into this private directory, removed on exit, failures

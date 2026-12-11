@@ -1,8 +1,0 @@
-{
-  "name": "npm-publish-npm-cli",
-  "private": true,
-  "description": "The npm that scripts/staging-npm.sh installs to stage packages when the runner's npm is older than 11.15.0.",
-  "dependencies": {
-    "npm": "11.21.3"
-  }
-}

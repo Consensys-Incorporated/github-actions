@@ -589,26 +589,21 @@ jobs:
 
   # npm's half of a pnpm publish, as far as a test can take it without
   # publishing: stage-publish.sh runs `npm stage publish --dry-run=true
-  # --provenance=true` on a tarball pnpm packed, with the job's OIDC token and the
-  # npm on PATH (Node.js 24) or the pinned one that staging-npm.sh installs
-  # (Node.js 22, whose npm is 10.x). It shows that npm accepts the action's
-  # options and reaches OIDC in the isolated environment: npm fetches an ID
-  # token for npm:registry.npmjs.org from GitHub and asks the registry to
-  # exchange it for @types/node, which the registry refuses (this repository
+  # --provenance=true` on a tarball pnpm packed, with the job's OIDC token and
+  # the npm on PATH. It shows that npm accepts the action's options and reaches
+  # OIDC in the isolated environment: npm fetches an ID token for
+  # npm:registry.npmjs.org from GitHub and asks the registry to exchange it
+  # for @types/node, which the registry refuses (this repository
   # is not its trusted publisher). With --dry-run npm stops there: it signs no
   # provenance and stages nothing, so this doesn't show that either works.
   oidc:
-    name: npm stage publish dry run with OIDC (Node.js ${{ matrix.node }})
+    name: npm stage publish dry run with OIDC
     # Pull requests from forks get no ID token.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22.x', '24.x']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -616,7 +611,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24.x
           package-manager-cache: false
       - name: Build fixture
         run: |
@@ -630,25 +625,13 @@ jobs:
         env:
           PUBLISH_NPM_TAG: next
           REPOSITORY_VISIBILITY: public
-          STAGING_NPM_DIR: ${{ runner.temp }}/npm-publish-npm
         run: |
           npm --version
-          NPM_CLI="$(actions-repo/npm-publish/scripts/staging-npm.sh)"
-          export NPM_CLI
-          echo "NPM_CLI=$NPM_CLI" >>"$GITHUB_ENV"
           actions-repo/npm-publish/scripts/stage-publish.sh --dry-run \
             "$RUNNER_TEMP/$PACK_DIR_NAME/$PNPM_PENDING_TARBALL" 2>&1 | tee "$RUNNER_TEMP/stage.log"
       - name: Assert npm used OIDC and staged nothing
-        env:
-          NODE_MATRIX: ${{ matrix.node }}
         run: |
           log="$RUNNER_TEMP/stage.log"
-          version="$(env -i PATH="$PATH" HOME="$RUNNER_TEMP" "$NPM_CLI" --version)"
-          echo "npm $version at $NPM_CLI"
-          if [[ "$NODE_MATRIX" == "22.x" ]]; then
-            [[ "$NPM_CLI" == "$RUNNER_TEMP/npm-publish-npm/node_modules/.bin/npm" ]]
-            [[ "$version" == "$(jq -r '.packages["node_modules/npm"].version' actions-repo/npm-publish/npm-cli/package-lock.json)" ]]
-          fi
           failed=0
           for pattern in \
             'http fetch GET https://[^ ]*[?&]audience=npm%3Aregistry\.npmjs\.org 200 ' \

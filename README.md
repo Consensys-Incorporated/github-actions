@@ -41,7 +41,8 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
   workspace packages whose version is not on npm yet. Supports Yarn 4.16 or later and pnpm 11.28.13
   or later 11.x, or 12.7.0 or later, and requires the root `package.json`'s `packageManager`
-  field; pnpm workspaces need mikefarah yq v4, which GitHub-hosted runners provide.
+  field; pnpm projects need npm 11.15.0 or later (Node.js 24.18.0 or later 24.x, or 26.3.0 or
+  later), and pnpm workspaces mikefarah yq v4, which GitHub-hosted runners provide.
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
   with notes from the changelog, and tags each released package in a monorepo. Supports Yarn and
   pnpm workspaces, with exact-path and `<dir>/*` patterns, and requires the root `package.json`'s
@@ -82,7 +83,8 @@ Three actions release packages from a push, each in its own job, in this order:
    `packageManager`. Run it with
    `dry-run: true` in one job, then with `dry-run: false` in a job with `id-token: write`,
    typically in an environment such as `npm-publish`. Neither job installs or builds: build in
-   another job and restore the output as an artifact.
+   another job and restore the output as an artifact. For pnpm, both jobs need npm 11.15.0 or
+   later, which Node.js 24.18.0 or later 24.x, or 26.3.0 or later, bundles.
 
 Only `IS_RELEASE` passes between these jobs. The other two read the versions from the checked-out
 release commit, and `npm-publish` also restores the build output from a build job.
