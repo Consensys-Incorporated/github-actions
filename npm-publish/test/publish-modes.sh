@@ -314,7 +314,7 @@ chmod +x "$SHIMS/npm" "$SHIMS/yarn" "$SHIMS/pnpm" "$SHIMS/corepack"
 
 PKG="$WORK/pkg"
 mkdir -p "$PKG"
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 PACK_DIR="$WORK/packages"
 mkdir -p "$PACK_DIR"
 TARBALL="$PACK_DIR/@test-npm-publish-modes-1.2.3.tgz"
@@ -417,10 +417,10 @@ check "the root's Yarn version publishes, through corepack yarn@<version>" \
 run_publish ROOT_YARN_VERSION=
 check "without ROOT_YARN_VERSION: fails without publishing" failed_with "ROOT_YARN_VERSION must be set"
 
-echo '{"name": "@test/npm-publish-modes", "version": "0.0.0"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "0.0.0", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 run_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "version 0.0.0 is skipped" bash -c "(($STATUS == 0)) && [[ ! -s '$WORK/shim.log' ]]"
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 
 # main.sh checks, in a polyrepo. The package is on npm, at another version,
 # unless a test says otherwise.
@@ -494,11 +494,11 @@ run_main "${proxies[@]}"
 check "polyrepo on npm at another version, with proxy variables set: packed" \
   bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
 
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "private": true}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "private": true, "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 run_main
 check "private polyrepo root: not published" \
   bash -c "(($STATUS == 0)) && grep -q 'The package is private' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 
 echo '!error' >"$WORK/published"
 run_main
@@ -525,22 +525,22 @@ echo "@test/npm-publish-modes" >"$WORK/published"
 no_injected_command() {
   ! grep -q '^::warning::injected' <<<"$LOG"
 }
-jq -n '{name: "@test/npm-publish-modes", version: "1.2.3\n::warning::injected"}' >"$PKG/package.json"
+jq -n '{name: "@test/npm-publish-modes", version: "1.2.3\n::warning::injected", packageManager: "yarn@4.18.1"}' >"$PKG/package.json"
 run_main
 check "invalid version: fails" failed_with "Invalid version for package @test/npm-publish-modes"
 check "invalid version: not printed as a workflow command" no_injected_command
-echo '{"name": "@test/npm-publish-modes", "version": "v1.2.3"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "v1.2.3", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 run_main
 check "version with a v prefix: fails" failed_with "Invalid version for package @test/npm-publish-modes: v1.2.3"
-jq -n '{name: "@test/x\n::warning::injected", version: "1.2.3"}' >"$PKG/package.json"
+jq -n '{name: "@test/x\n::warning::injected", version: "1.2.3", packageManager: "yarn@4.18.1"}' >"$PKG/package.json"
 run_main
 check "invalid name: fails" failed_with "Invalid package name"
 check "invalid name: not printed as a workflow command" no_injected_command
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3-beta.1+build.5"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3-beta.1+build.5", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 run_main
 check "prerelease version with build metadata is accepted" \
   bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log'"
-echo '{"name": "@test/npm-publish-modes", "version": "1.2.3"}' >"$PKG/package.json"
+echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "packageManager": "yarn@4.18.1"}' >"$PKG/package.json"
 
 # main.sh in a monorepo, whose public workspaces Yarn lists as c, a and b. All
 # three are on npm; b is on npm at its version.
@@ -549,7 +549,7 @@ for name in a b c; do
   mkdir -p "$MONO/packages/$name"
   echo "{\"name\": \"@test/$name\", \"version\": \"1.0.0\"}" >"$MONO/packages/$name/package.json"
 done
-echo '{"name": "root", "private": true, "workspaces": ["packages/*"]}' >"$MONO/package.json"
+echo '{"name": "root", "private": true, "packageManager": "yarn@4.18.1", "workspaces": ["packages/*"]}' >"$MONO/package.json"
 mono_workspaces='{"location":"packages/c","name":"@test/c"}
 {"location":"packages/a","name":"@test/a"}
 {"location":"packages/b","name":"@test/b"}'
@@ -779,12 +779,22 @@ reset_pnpm_shims
 pnpm_manifest 1.2.3 'pnpm@12.26.0+sha512.0123456789abcdef'
 run_pnpm_main
 check "pnpm: packageManager with a hash: packs as pnpm@<version>" bash -c "(($STATUS == 0)) && grep -q '^pnpm pack' '$WORK/shim.log'"
-for spec in 'pnpm@^12.26.0' 'pnpm@12.26.0 --help' 'pnpm@https://example.invalid/pnpm.tgz'; do
+# detect-package-manager.sh rejects these first.
+for spec in 'pnpm@^12.26.0' 'pnpm@12.26.0 --help' 'pnpm@https://example.invalid/pnpm.tgz' 'pnpm'; do
   pnpm_manifest 1.2.3 "$spec"
   run_pnpm_main
-  check "pnpm: packageManager '$spec' fails" failed_with "Unexpected packageManager in package.json"
+  check "pnpm: packageManager '$spec' fails" failed_with \
+    "::error::The packageManager field in package.json must be pnpm@<version>, with an exact version"
 done
 pnpm_manifest
+
+# packageManager is required: a Yarn project without one fails too.
+cp "$PKG/package.json" "$WORK/package.json.saved"
+jq 'del(.packageManager)' "$WORK/package.json.saved" >"$PKG/package.json"
+run_main
+check "Yarn: packageManager missing fails" failed_with \
+  "::error::The packageManager field in package.json is missing, empty or not a string."
+mv "$WORK/package.json.saved" "$PKG/package.json"
 
 run_pnpm_main DRY_RUN=false
 check "pnpm polyrepo, dry-run false without OIDC: fails before packing" failed_with "OIDC is not available. Grant the job 'id-token: write'."

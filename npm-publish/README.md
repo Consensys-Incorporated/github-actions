@@ -13,7 +13,18 @@ that has already checked out the release commit and restored its build output.
   published version.
 - The repository cannot run code while publishing.
 
-Supports Yarn and pnpm projects, by the root `package.json`'s `packageManager` field:
+Supports Yarn and pnpm projects, by the root `package.json`'s `packageManager` field, which is
+required: `yarn@<version>` or `pnpm@<version>`, with an exact version and an optional `+<hash>`,
+as Corepack requires. The usage text of the shared
+[`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has the rule. A missing
+field, a value that isn't a string, a bare `yarn` or `pnpm`, a version that isn't exact, or any
+other package manager fails before anything is published or packed.
+
+**Breaking change:** earlier versions published a project without a `packageManager` field as
+Yarn; now the action fails there. Add, for example, `"packageManager": "yarn@4.19.0"` to the root
+`package.json`.
+
+Versions:
 
 - Yarn 4.16 or later.
 - pnpm 11.28.13 or later 11.x, or 12.7.0 or later (see `PNPM_MINIMUM_VERSIONS` in

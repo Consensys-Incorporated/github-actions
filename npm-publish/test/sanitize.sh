@@ -118,6 +118,17 @@ echo '{"name": "x", "version": "1.0.0", "packageManager": "npm@11.0.0"}' >"$PROJ
 run_sanitize
 check "an unsupported packageManager is rejected" rejected "Unsupported packageManager 'npm'"
 
+project missing-package-manager
+echo '{"name": "x", "version": "1.0.0"}' >"$PROJECT/package.json"
+run_sanitize
+check "a missing packageManager is rejected" rejected \
+  "The packageManager field in package.json is missing, empty or not a string."
+
+echo '{"name": "x", "version": "1.0.0", "packageManager": "yarn"}' >"$PROJECT/package.json"
+run_sanitize
+check "a packageManager without a version is rejected" rejected \
+  "The packageManager field in package.json must be yarn@<version>"
+
 if ! command -v yq >/dev/null; then
   echo "skip - pnpm workspace tests: yq is not installed"
 else

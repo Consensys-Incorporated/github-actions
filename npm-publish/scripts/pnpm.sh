@@ -56,7 +56,9 @@ pnpm_version_supported() {
 # root_pnpm_version: prints the pnpm version that the root package.json's
 # `packageManager` field names (`pnpm@<version>`, optionally with a `+<hash>`),
 # or fails. Read from the file, not with `pnpm --version`: pnpm 11 loads the
-# repository's .pnpmfile.cjs for that, even with --ignore-pnpmfile.
+# repository's .pnpmfile.cjs for that, even with --ignore-pnpmfile. main.sh
+# has already checked the field with detect-package-manager.sh; the version
+# goes on a command line, so the format is checked again here.
 root_pnpm_version() {
   local spec version
   spec="$(jq --raw-output '.packageManager // "" | if type == "string" then . else "" end' package.json)"
