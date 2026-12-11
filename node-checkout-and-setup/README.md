@@ -22,7 +22,7 @@ for example, `"packageManager": "yarn@4.19.0"` to the root `package.json`. `skip
 jobs are not affected.
 
 **Breaking change:** with Yarn, a low-risk job that installs now fails if the `workspaces` field
-of `package.json` is not an array of strings. Earlier versions also read the object form,
+of `package.json` is not an array of non-empty strings. Earlier versions also read the object form,
 `{"packages": [...]}`; move its list up to `workspaces`.
 
 Ported from

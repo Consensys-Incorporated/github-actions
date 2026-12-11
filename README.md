@@ -35,7 +35,8 @@ Each action's README documents it; an action without one is linked to its `actio
 - [`node-checkout-and-setup`](node-checkout-and-setup): checks out a Yarn 4 or pnpm project if
   needed, sets up Node.js and Corepack, and installs dependencies, optionally caching
   `node_modules`. Use it instead of setting up a package manager by hand. A job that installs
-  requires the root `package.json`'s `packageManager` field.
+  requires the root `package.json`'s `packageManager` field, and with Yarn a `workspaces` field,
+  if any, that is an array.
 - [`npm-is-release`](npm-is-release): on a push, decides whether the pushed commit is a release.
 - [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
   workspace packages whose version is not on npm yet.

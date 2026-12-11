@@ -120,14 +120,14 @@ jobs:
           PACKAGE_JSON_FILE="$tmp/none.json" check $'.yarn/install-state.gz\nnode_modules'
 
           # workspaces must be an array of strings.
-          for workspaces in '{"packages":["a/*"]}' '"a/*"' '[1]'; do
+          for workspaces in '{"packages":["a/*"]}' '"a/*"' '[1]' '[""]' 'false'; do
             echo "{\"workspaces\":$workspaces}" > "$tmp/invalid.json"
             if PACKAGE_JSON_FILE="$tmp/invalid.json" GITHUB_OUTPUT=/dev/null \
               node-checkout-and-setup/scripts/compute-cache-paths.sh 2> "$tmp/stderr"; then
               echo "::error::Expected a failure for workspaces $workspaces"
               exit 1
             fi
-            grep -qF '::error::The workspaces field of package.json must be an array of strings' "$tmp/stderr"
+            grep -qF '::error::The workspaces field of package.json must be an array of non-empty strings' "$tmp/stderr"
           done
 
           # pnpm: workspace patterns from pnpm-workspace.yaml, not package.json.
