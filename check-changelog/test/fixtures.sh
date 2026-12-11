@@ -245,12 +245,12 @@ case_deleted_package() {
   expect pass "public package deleted" "Skipping packages/other: its package.json was deleted"
 }
 
-# With packages/*/*, a file maps to packages/group/foo, not to packages/group,
-# which has no package.json.
+# With packages/group/*, a file maps to packages/group/foo, not to
+# packages/group, which has no package.json.
 case_nested_workspace_pattern() {
   new_repo "$WORK/nested-workspace-pattern"
   jq -n --arg pm "$YARN" \
-    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/*/*"]}' \
+    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/group/*"]}' \
     >package.json
   mkdir -p packages/group/foo/src
   package_json foo 1.0.0 false >packages/group/foo/package.json
@@ -262,7 +262,7 @@ case_nested_workspace_pattern() {
   echo "export const y = 2;" >>packages/group/foo/src/index.ts
   changelog "$entry" >packages/group/foo/CHANGELOG.md
   commit
-  expect pass "packages/*/* workspace pattern" \
+  expect pass "packages/group/* workspace pattern" \
     "CHANGELOG.md for packages/group/foo has been correctly updated."
 }
 
@@ -383,7 +383,8 @@ pnpm_monorepo() {
 # The ! pattern comes first: pnpm applies it wherever it is.
 PNPM_WORKSPACE="packages:
   - '!packages/excluded'
-  - 'packages/**'
+  - 'packages/*'
+  - 'packages/group/*'
   - tools/cli"
 
 case_pnpm_with_entry() {
@@ -404,8 +405,8 @@ case_pnpm_without_entry() {
   expect fail "pnpm: code change without entry" "Changelog check failed for package packages/pub"
 }
 
-# packages/** includes packages/group/inner, and a file there belongs to it,
-# not to packages/group.
+# packages/group/* includes packages/group/inner, and a file there belongs to
+# it, not to packages/group.
 case_pnpm_nested_package() {
   pnpm_monorepo "$WORK/pnpm-nested-package" "$PNPM_WORKSPACE"
   echo "export const y = 2;" >>packages/group/inner/src/index.ts
@@ -514,6 +515,16 @@ case_pnpm_with_workspaces_field() {
   commit
   expect pass "pnpm: the workspaces field is ignored" \
     "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+case_pnpm_unsupported_pattern() {
+  pnpm_monorepo "$WORK/pnpm-unsupported-pattern" "packages:
+  - 'packages/**'"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect fail "pnpm: unsupported workspace pattern" \
+    'Unsupported workspace pattern "packages/**".'
 }
 
 case_pnpm_packages_not_a_list() {
