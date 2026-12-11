@@ -83,7 +83,6 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
         PACK_DIR: ${{ runner.temp }}/npm-publish-packages
-        STAGING_NPM_DIR: ${{ runner.temp }}/npm-publish-npm
         ACTION_PATH: ${{ github.action_path }}
       run: '"$ACTION_PATH/scripts/main.sh"'
 

@@ -14,9 +14,10 @@
 # to exchange it, and logs both requests, but doesn't sign provenance (see the
 # README's Development section).
 #
-# Environment: NPM_CLI (the npm to run, 11.15.0 or later, as staging-npm.sh
-# prints), PUBLISH_NPM_TAG, REPOSITORY_VISIBILITY, and the
-# variables npm's OIDC and provenance need (ACTIONS_ID_TOKEN_REQUEST_URL,
+# Runs the npm on PATH, which main.sh checked is 11.15.0 or later.
+#
+# Environment: PUBLISH_NPM_TAG, REPOSITORY_VISIBILITY, and the variables
+# npm's OIDC and provenance need (ACTIONS_ID_TOKEN_REQUEST_URL,
 # ACTIONS_ID_TOKEN_REQUEST_TOKEN and GitHub's default variables).
 #
 # npm runs in an empty environment apart from those variables, PATH and a
@@ -44,7 +45,6 @@ if (($# != 1)) || [[ "$1" != /* ]]; then
   exit 2
 fi
 tarball="$1"
-: "${NPM_CLI:?NPM_CLI must be set}"
 : "${PUBLISH_NPM_TAG:?PUBLISH_NPM_TAG must be set}"
 
 if [[ ! -f "$tarball" ]]; then
@@ -119,6 +119,6 @@ cd "$npm_home"
 token="$(openssl rand -hex 16)"
 echo "::stop-commands::$token"
 status=0
-env -i "${environment[@]}" "$NPM_CLI" "${options[@]}" -- "$tarball" || status=$?
+env -i "${environment[@]}" npm "${options[@]}" -- "$tarball" || status=$?
 echo "::$token::"
 exit "$status"

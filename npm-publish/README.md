@@ -23,10 +23,9 @@ Versions:
 - Yarn 4.16 or later.
 - pnpm 11.28.13 or later 11.x, or 12.7.0 or later (see `PNPM_MINIMUM_VERSIONS` in
   [`scripts/pnpm.sh`](scripts/pnpm.sh) for why). A `pnpm-workspace.yaml` needs
-  [mikefarah yq](https://github.com/mikefarah/yq) v4, which GitHub-hosted runners provide. With
-  `dry-run: false`, npm 11.15.0 or later stages the packages: the runner's npm if it is new enough
-  (Node.js 24.18.0 and later), otherwise the action installs the npm pinned in
-  [`npm-cli/package-lock.json`](npm-cli/package-lock.json).
+  [mikefarah yq](https://github.com/mikefarah/yq) v4, which GitHub-hosted runners provide. The
+  npm on `PATH` stages the packages, and must be 11.15.0 or later, in dry runs too: Node.js
+  24.18.0 or later 24.x, or 26.3.0 or later, bundles it.
 
 The dry run's `pkdiff` report needs npm 7 or later (Node 16 and later).
 
@@ -135,14 +134,13 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    separate step so that the Publish step doesn't hold the job's `GITHUB_TOKEN`.
 3. **Publish** (`scripts/main.sh`, `publish.sh`):
    - Require Yarn ≥ 4.16, or pnpm 11.28.13 or later 11.x, or 12.7.0 or later, as the root's
-     `packageManager` names it.
+     `packageManager` names it. For pnpm, also require npm 11.15.0 or later on `PATH`.
    - Find the public workspaces whose `name@version` is not on npm, skipping `0.0.0`. In a
      single-package repository (no `workspaces` field for Yarn; no `packages` in
      `pnpm-workspace.yaml` for pnpm), that is the root unless it's private.
    - If any of them has no version on npm at all, fail before publishing or packing anything,
      listing every such package. This applies to `dry-run: true` too.
-   - With `dry-run: false`, fail if OIDC isn't available, and for pnpm, find npm 11.15.0 or later
-     (`scripts/staging-npm.sh`).
+   - With `dry-run: false`, fail if OIDC isn't available.
    - For each package, in `yarn workspaces list` or `workspaces.sh` order, run
      `scripts/publish.sh` in its directory, stopping at the first failure.
    - Yarn: it runs the root's Yarn version as `corepack yarn@<version>`. With `dry-run: true` it
@@ -288,8 +286,7 @@ after a maintainer of the package approves it with two-factor authentication:
 - npm, which stages pnpm packages, runs with an empty environment apart from `PATH`, a private
   `HOME` and the variables its OIDC and provenance read, with empty user and global configuration
   files, from a private directory outside the checkout, with the registry and the package scope's
-  registry on the command line. An npm older than 11.15.0 is replaced by the one pinned, with its
-  integrity hash, in `npm-cli/package-lock.json`, installed without install scripts.
+  registry on the command line.
 - Packages are published to, and looked up at, only `https://registry.npmjs.org`. `pkdiff` and its
   dependencies are installed from there too, at the versions and integrity hashes in
   `pkdiff/package-lock.json`, without install scripts.
@@ -306,14 +303,13 @@ after a maintainer of the package approves it with two-factor authentication:
 
 ## Development
 
-To update `pkdiff/package-lock.json` or `npm-cli/package-lock.json`, run
-`npm install --ignore-scripts` in `pkdiff/` or `npm-cli/`. Keep the pinned npm at 11.15.0 or later.
-Write `pkdiff/package.json`'s overrides without version selectors (`"diff": "4.0.4"`, not
+To update `pkdiff/package-lock.json`, run `npm install --ignore-scripts` in `pkdiff/`. Write
+`pkdiff/package.json`'s overrides without version selectors (`"diff": "4.0.4"`, not
 `"diff@4.0.1": "4.0.4"`): npm 10 (Node.js 22) refuses the lockfile of the latter with `npm ci`.
 
 The tests are in `test/`, and the test workflow runs them. They shim Yarn, pnpm, Corepack and npm,
 except in the workflow's fixture jobs, which run the action with real Yarn and pnpm, dry run only.
 Its `oidc` job runs `scripts/stage-publish.sh --dry-run` with an ID token: npm fetches the token
-and asks the registry to exchange it, which shows that the action's npm accepts its options and
+and asks the registry to exchange it, which shows that the runner's npm accepts its options and
 reaches OIDC. A dry run stops before signing provenance and before staging, so nothing tests those
 short of a real release.

@@ -36,24 +36,15 @@ mkdir -p "$SHIMS"
 # load an .npmrc from a parent directory): a proxy could answer for the
 # registry.
 #
-# `npm --version` prints $WORK/npm-version (default 11.21.3), or, as the npm
-# that `npm ci` installs from npm-cli/package-lock.json (SHIM_NPM_PINNED=1),
-# $WORK/pinned-npm-version (default 11.21.3). `npm stage publish` logs its
-# arguments (config file paths as <file>) and which OIDC and provenance
-# variables reach it to $WORK/shim.log, and fails, like `npm view`, if it
-# doesn't run isolated. In the directory of npm-cli/package.json, `npm ci`
-# logs its arguments and installs such an npm.
+# `npm --version` prints $WORK/npm-version (default 11.21.3). `npm stage
+# publish` logs its arguments (config file paths as <file>) and which OIDC and
+# provenance variables reach it to $WORK/shim.log, and fails, like `npm view`,
+# if it doesn't run isolated.
 cat >"$SHIMS/npm" <<'EOF'
 #!/usr/bin/env bash
 work="$(cd "$(dirname "$0")/.." && pwd)"
-prefix=npm
-version_file="$work/npm-version"
-if [[ -n "${SHIM_NPM_PINNED:-}" ]]; then
-  prefix=pinned-npm
-  version_file="$work/pinned-npm-version"
-fi
 if [[ "$1" == "--version" ]]; then
-  if [[ -f "$version_file" ]]; then cat "$version_file"; else echo 11.21.3; fi
+  if [[ -f "$work/npm-version" ]]; then cat "$work/npm-version"; else echo 11.21.3; fi
   exit 0
 fi
 if [[ "$1 $2" == "stage publish" ]]; then
@@ -66,7 +57,7 @@ if [[ "$1 $2" == "stage publish" ]]; then
     exit 1
   fi
   args=("$@")
-  printf '%s' "$prefix" >>"$work/shim.log"
+  printf 'npm' >>"$work/shim.log"
   for ((i = 0; i < ${#args[@]}; i++)); do
     if [[ "${args[i]}" == --userconfig || "${args[i]}" == --globalconfig ]]; then
       file="${args[i + 1]}"
@@ -83,15 +74,6 @@ if [[ "$1 $2" == "stage publish" ]]; then
   printf ' [oidc=%s/%s gha=%s workflow-ref=%s home=%s]\n' "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" \
     "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}" "${GITHUB_ACTIONS:-}" "${GITHUB_WORKFLOW_REF:-}" \
     "$([[ "$(cd "$HOME" && pwd -P)" == "$(pwd -P)" ]] && echo private || echo "$HOME")" >>"$work/shim.log"
-  exit 0
-fi
-if [[ "$1" == ci && "$(jq -r .name package.json 2>/dev/null)" == npm-publish-npm-cli ]]; then
-  printf '%s' "$prefix" >>"$work/shim.log"
-  printf ' %q' "$@" >>"$work/shim.log"
-  printf ' [files=%s]\n' "$(LC_ALL=C ls -A | tr '\n' ' ')" >>"$work/shim.log"
-  mkdir -p node_modules/.bin
-  printf '#!/usr/bin/env bash\nSHIM_NPM_PINNED=1 exec %q "$@"\n' "$0" >node_modules/.bin/npm
-  chmod +x node_modules/.bin/npm
   exit 0
 fi
 if [[ "$1" == "view" ]]; then
@@ -627,14 +609,14 @@ PNPM_STAGE_ARGS='stage publish --tag next --registry https://registry.npmjs.org/
 # reset_pnpm_shims: back to defaults.
 reset_pnpm_shims() {
   rm -f "$WORK/pnpm-keep-ranges" "$WORK/pnpm-packed-name" "$WORK/pnpm-fail-package" \
-    "$WORK/npm-version" "$WORK/pinned-npm-version"
+    "$WORK/npm-version"
   echo 12.26.0 >"$WORK/pnpm-version"
 }
 
 # run_pnpm_publish [VAR=value...]: runs publish.sh in $PNPM_PKG for pnpm, by
 # default as a dry run, with hostile pnpm and npm variables set (environment.sh
 # and run_pnpm must keep them from pnpm, stage-publish.sh from npm), and the
-# variables npm's OIDC and provenance read. NPM_CLI is the npm shim.
+# variables npm's OIDC and provenance read.
 run_pnpm_publish() {
   : >"$WORK/shim.log"
   : >"$WORK/summary"
@@ -649,7 +631,7 @@ run_pnpm_publish() {
     'PNPM_CONFIG_@test:registry=https://example.invalid/' NODE_OPTIONS=--require=/tmp/canary.cjs \
     HTTPS_PROXY=http://proxy.invalid GITHUB_ACTIONS=true ACTIONS_ID_TOKEN_REQUEST_TOKEN=secret \
     GITHUB_WORKFLOW_REF=org/repo/.github/workflows/release.yml@refs/heads/main \
-    PACKAGE_MANAGER=pnpm ROOT_PNPM_VERSION=12.26.0 NPM_CLI="$SHIMS/npm" \
+    PACKAGE_MANAGER=pnpm ROOT_PNPM_VERSION=12.26.0 \
     PUBLISH_NPM_TAG=next DRY_RUN=true REPOSITORY_VISIBILITY=public "$@" "$SCRIPTS/publish.sh" 2>&1)"
   STATUS=$?
   set -e
@@ -709,10 +691,6 @@ run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
 check "pnpm: publishConfig.access is passed on; publishConfig's dry-run and provenance are overridden" \
   pnpm_staged_with "npm $PNPM_STAGE_ARGS --access public --provenance=true --dry-run=false"
 pnpm_manifest
-
-run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc NPM_CLI=
-check "pnpm, dry-run false without NPM_CLI: fails without packing" \
-  bash -c "(($STATUS != 0)) && grep -qF 'NPM_CLI must be set' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
 
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc PUBLISH_NPM_TAG='beta tag'
 check "pnpm: npm-tag is passed to npm as one argument" \
@@ -774,7 +752,7 @@ run_pnpm_main() {
   : >"$WORK/output"
   set +e
   LOG="$(cd "${MAIN_DIR:-$PNPM_PKG}" && env -u ACTIONS_ID_TOKEN_REQUEST_URL \
-    PATH="$SHIMS:$PATH" PACK_DIR="$PACK_DIR" RUNNER_TEMP="$WORK" STAGING_NPM_DIR="$WORK/staging-npm" \
+    PATH="$SHIMS:$PATH" PACK_DIR="$PACK_DIR" RUNNER_TEMP="$WORK" \
     GITHUB_OUTPUT="$WORK/output" GITHUB_STEP_SUMMARY="$WORK/summary" SANITIZED_PACKAGE_MANAGER=pnpm \
     PUBLISH_NPM_TAG=next DRY_RUN=true REPOSITORY_VISIBILITY=public "$@" "$SCRIPTS/main.sh" 2>&1)"
   STATUS=$?
@@ -838,34 +816,16 @@ for version in 11.15.0 11.21.3 12.0.0; do
     bash -c "(($STATUS == 0)) && [[ \"\$(grep -c '^npm stage publish' '$WORK/shim.log')\" == 1 ]] && ! grep -q '^npm ci' '$WORK/shim.log' && grep -qx 'dry-run=false' '$WORK/output'"
 done
 
-# An older npm installs the pinned one from npm-cli/package-lock.json, in a
-# new directory, and stages with it.
-for version in 11.14.9 10.9.2 11.15.0-pre.1; do
+# An older npm fails before packing, dry run included.
+for version in 11.14.9 10.9.2; do
   echo "$version" >"$WORK/npm-version"
-  mkdir -p "$WORK/staging-npm"
-  echo "registry=https://example.invalid/" >"$WORK/staging-npm/.npmrc"
-  run_pnpm_main DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-  check "pnpm polyrepo with npm $version on PATH: installs the pinned npm with npm ci and stages with it" \
-    bash -c "(($STATUS == 0)) && grep -qx 'npm ci --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org --userconfig .*/user-npmrc --globalconfig .*/global-npmrc \[files=package-lock.json package.json \]' '$WORK/shim.log' && [[ \"\$(grep -c '^pinned-npm stage publish' '$WORK/shim.log')\" == 1 ]] && ! grep -q '^npm stage' '$WORK/shim.log'" _
+  for dry_run in true false; do
+    run_pnpm_main DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+    check "pnpm with npm $version on PATH, dry-run $dry_run: fails before packing" \
+      bash -c "(($STATUS != 0)) && grep -qF '::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: $version. Use Node.js 24.18.0 or later' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
+  done
 done
-echo 11.14.0 >"$WORK/pinned-npm-version"
-run_pnpm_main DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-check "pnpm: an installed npm older than 11.15.0 fails before packing" \
-  bash -c "(($STATUS != 0)) && grep -qF '::error::npm 11.15.0 or later is required to stage packages, and the installed npm reports version 11.14.0.' <<<\"\$1\" && ! grep -qE '^(pnpm|pinned-npm stage)' '$WORK/shim.log'" _ "$LOG"
 reset_pnpm_shims
-
-# The npm-cli lockfile pins one npm, 11.15.0 or later, to its registry.npmjs.org
-# tarball and integrity hash.
-npm_cli_pinned() {
-  jq --exit-status '
-    .lockfileVersion == 3 and (.packages | keys == ["", "node_modules/npm"]) and
-    (.packages["node_modules/npm"] | (.resolved | startswith("https://registry.npmjs.org/npm/-/npm-")) and
-      (.integrity | startswith("sha512-")) and
-      (.version | split(".") | map(tonumber) | . as [$major, $minor] | $major > 11 or ($major == 11 and $minor >= 15)))
-  ' "$ACTION_DIR/npm-cli/package-lock.json" >/dev/null
-}
-LOG="$(jq -c '.packages' "$ACTION_DIR/npm-cli/package-lock.json")"
-check "npm-cli's lockfile pins only npm 11.15.0 or later, from https://registry.npmjs.org/" npm_cli_pinned
 
 echo '{"name": "@test/npm-publish-modes", "version": "1.2.3", "private": true, "packageManager": "pnpm@12.26.0"}' >"$PNPM_PKG/package.json"
 run_pnpm_main

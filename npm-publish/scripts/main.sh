@@ -15,8 +15,7 @@
 # Environment: PUBLISH_NPM_TAG, DRY_RUN, ACTIONS_ID_TOKEN_REQUEST_URL,
 # REPOSITORY_VISIBILITY, PACK_DIR; for Yarn, YARN_IGNORE_PATH and
 # YARN_RC_FILENAME (the configuration file written by sanitize.sh); for pnpm,
-# SANITIZED_PACKAGE_MANAGER (sanitize.sh's package-manager output) and
-# STAGING_NPM_DIR (where staging-npm.sh may install npm).
+# SANITIZED_PACKAGE_MANAGER (sanitize.sh's package-manager output).
 #
 # Outputs (to $GITHUB_OUTPUT): dry-run=true if any package was packed rather
 # than published.
@@ -78,6 +77,18 @@ case "$PACKAGE_MANAGER" in
       exit 1
     fi
     export ROOT_PNPM_VERSION
+
+    # stage-publish.sh stages with the npm on PATH: `npm stage publish` needs
+    # npm 11.15.0 or later. Checked for dry runs too, so that the dry-run job
+    # fails before the publish job's approval. In an empty environment, like
+    # the action's other npm commands.
+    npm_version="$(env -i PATH="$PATH" npm --version)"
+    IFS='.' read -r npm_major npm_minor _ <<<"$npm_version"
+    if [[ ! "$npm_major" =~ ^[0-9]+$ || ! "$npm_minor" =~ ^[0-9]+$ ]] ||
+      ((npm_major < 11 || (npm_major == 11 && npm_minor < 15))); then
+      echo "::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: $npm_version. Use Node.js 24.18.0 or later 24.x, or 26.3.0 or later, which bundle it."
+      exit 1
+    fi
     ;;
 esac
 
@@ -96,8 +107,7 @@ fi
 #
 # Fails, listing every such package, if any of them has never been published,
 # so that a release with a new package publishes nothing rather than part of
-# the release. Then, with DRY_RUN=false, fails if OIDC isn't available, and
-# for pnpm, finds the npm that publishes (staging-npm.sh).
+# the release. Then, with DRY_RUN=false, fails if OIDC isn't available.
 check_pending() {
   local new
   new="$(
@@ -116,11 +126,6 @@ check_pending() {
   if [[ "$DRY_RUN" == "false" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
     echo "::error::OIDC is not available. Grant the job 'id-token: write'."
     exit 1
-  fi
-
-  if [[ "$DRY_RUN" == "false" && "$PACKAGE_MANAGER" == "pnpm" ]]; then
-    NPM_CLI="$("$script_path/staging-npm.sh")"
-    export NPM_CLI
   fi
 }
 
