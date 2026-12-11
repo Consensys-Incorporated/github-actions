@@ -69,7 +69,7 @@ expect_failure() {
 UNSUPPORTED_PATTERNS=(
   '**' 'packages/**' '**/x' 'packages/**/x' '*' '*/cli' 'packages/*/x' 'packages/a*' 'packages/*a'
   'packages/.*' '!**/test' '!!packages/a' 'packages/!a' '../other' 'packages/../x' 'packages/./a' '/abs'
-  'packages//a' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' 'packages/@(a)' 'packages\a'
+  'packages//a' '/' '!/' '//a' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' 'packages/@(a)' 'packages\a'
 )
 
 # --- require-tools.sh --------------------------------------------------------
@@ -103,6 +103,13 @@ test_require_tools() {
   expect "require-tools.sh: an older jq fails" \
     "FAIL: ::error::workspaces.sh needs jq 1.7 or later; jq on PATH is 'jq-1.6'. Use a runner image with jq 1.7 or later, such as ubuntu-24.04, or install it first." \
     "$(PATH="$dir/bin:$PATH" workspaces list yarn "$dir")"
+  # Without jq on PATH: a directory with only bash and dirname in it.
+  ln -s "$(command -v bash)" "$dir/bin/bash"
+  ln -s "$(command -v dirname)" "$dir/bin/dirname"
+  rm "$dir/bin/jq"
+  expect "require-tools.sh: a missing jq fails" \
+    "::error::workspaces.sh needs jq 1.7 or later, which is not installed." \
+    "$(PATH="$dir/bin" "$dir/bin/bash" "$SCRIPTS/workspaces.sh" list yarn "$dir" 2>&1)"
 }
 
 # --- detect-package-manager.sh -----------------------------------------------
@@ -211,7 +218,7 @@ test_yarn() {
   expect "yarn: order, nested workspaces, skipped directories" \
     ". packages/a packages/b packages/n packages/n/plugins/p tools/cli" "$(workspaces list yarn "$dir")"
 
-  local workspaces_error="The workspaces field of ./package.json must be an array of non-empty strings"
+  local workspaces_error="Could not read the workspaces field of package.json, which must be an array of non-empty strings"
   yarn_root "$dir" '{"packages": ["packages/*"]}'
   expect_failure "yarn: the object form fails (mode)" "$workspaces_error" mode yarn "$dir"
   expect_failure "yarn: the object form fails (list)" "The object form, {\"packages\": [...]}, is not supported" list yarn "$dir"
@@ -222,11 +229,19 @@ test_yarn() {
   pkg "$dir/packages/n" '. + {private: true, workspaces: {packages: ["plugins/*"]}}'
   yarn_root "$dir" '["packages/*"]'
   expect_failure "yarn: the object form in a nested workspace fails" \
-    "The workspaces field of packages/n/package.json must be an array" list yarn "$dir"
+    "Could not read the workspaces field of packages/n/package.json, which must be an array" list yarn "$dir"
   pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/*"]}'
 
   yarn_root "$dir" '[]'
   expect "yarn: an empty workspaces field is a monorepo" "monorepo" "$(workspaces mode yarn "$dir")"
+  yarn_root "$dir" 'null'
+  expect "yarn: a null workspaces field is a single package" "single ." \
+    "$(workspaces mode yarn "$dir") $(workspaces list yarn "$dir")"
+
+  # !<dir>/* excludes every directory directly in <dir>, even an exact path
+  # whose name starts with ".".
+  yarn_root "$dir" '["packages/*", "packages/.hidden", "!packages/*", "tools/cli"]'
+  expect "yarn: !<dir>/* excludes names that start with '.'" ". tools/cli" "$(workspaces list yarn "$dir")"
 
   yarn_root "$dir" '["packages/*", "!packages/b", "tools/cli", "!tools/*", "!packages/n/plugins/p"]'
   expect "yarn: ! excludes, wherever it is, from its own file's matches" \
@@ -239,7 +254,7 @@ test_yarn() {
 
   for pattern in "${UNSUPPORTED_PATTERNS[@]}"; do
     yarn_root "$dir" "$(jq -n --arg pattern "$pattern" '[$pattern]')"
-    expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern '$pattern' in ./package.json." list yarn "$dir"
+    expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern '$pattern' in package.json" list yarn "$dir"
   done
   yarn_root "$dir" '["packages/*/x"]'
   expect_failure "yarn: mode rejects an unsupported pattern" "Unsupported workspace pattern 'packages/*/x'" mode yarn "$dir"
@@ -347,7 +362,7 @@ test_pnpm() {
   local pattern
   for pattern in "${UNSUPPORTED_PATTERNS[@]}"; do
     printf 'packages:\n  - %s\n' "$(jq -n --arg pattern "$pattern" '$pattern')" >"$dir/pnpm-workspace.yaml"
-    expect_failure "pnpm: rejects $pattern" "Unsupported workspace pattern '$pattern' in pnpm-workspace.yaml." list pnpm "$dir"
+    expect_failure "pnpm: rejects $pattern" "Unsupported workspace pattern '$pattern' in pnpm-workspace.yaml" list pnpm "$dir"
   done
   printf 'packages:\n  - "packages/**"\n' >"$dir/pnpm-workspace.yaml"
   expect_failure "pnpm: mode rejects an unsupported pattern" "Unsupported workspace pattern 'packages/**'" mode pnpm "$dir"

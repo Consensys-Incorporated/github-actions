@@ -25,6 +25,10 @@ if ! bash_version_supported "${BASH_VERSINFO[0]}"; then
   exit 1
 fi
 
+if ! command -v jq >/dev/null; then
+  echo "::error::$1 needs jq 1.7 or later, which is not installed." >&2
+  exit 1
+fi
 _jq_version="$(jq --version 2>/dev/null || true)"
 if ! jq_version_supported "$_jq_version"; then
   echo "::error::$1 needs jq 1.7 or later; jq on PATH is '${_jq_version//[^A-Za-z0-9._-]/}'. Use a runner image with jq 1.7 or later, such as ubuntu-24.04, or install it first." >&2

@@ -30,14 +30,15 @@
 # A leading "./" and trailing "/" are dropped, and a pattern that is then
 # empty or "." names the root, which is always a workspace. A pattern with a
 # leading "!" excludes the directories it matches, wherever it appears in the
-# list. Any other pattern fails, naming the pattern: "**", "*" in another
+# list; "!<dir>/*" excludes every directory directly in <dir>, including
+# names that start with ".". Any other pattern fails, naming the pattern: "**", "*" in another
 # segment or as part of a name, "?", braces, brackets, parentheses, "\",
 # absolute paths, and empty, "." or ".." segments.
 #
 # Yarn reads the "workspaces" field of <root>/package.json, which must be an
 # array of patterns (the object form, {"packages": [...]}, fails), and follows
-# each workspace's own "workspaces" field. A project is a monorepo if the root package.json has a "workspaces"
-# field. A pnpm-workspace.yaml is ignored, as Yarn ignores it: the caller has
+# each workspace's own "workspaces" field. A project is a monorepo if the root
+# package.json has a non-null "workspaces" field. A pnpm-workspace.yaml is ignored, as Yarn ignores it: the caller has
 # read the package manager from the required "packageManager" field. The list
 # is in the order `yarn workspaces list` uses: each workspace followed by its
 # own nested workspaces, children sorted at each level.
@@ -123,6 +124,10 @@ parse_pattern() {
   while [[ "$path" == ./* ]]; do
     path="${path#./}"
   done
+  if [[ "$path" == /* ]]; then
+    error "Unsupported workspace pattern '$(escape_data "$pattern")' in $source: absolute paths are not supported."
+    return 1
+  fi
   while [[ "$path" == */ ]]; do
     path="${path%/}"
   done
@@ -186,10 +191,8 @@ excluded() {
   local dir="$1" path
   shift
   for path in "$@"; do
-    if [[ "$path" == */\* ]]; then
-      if [[ "$dir" == */* && "${dir%/*}" == "${path%/\*}" && "${dir##*/}" != .* ]]; then
-        return 0
-      fi
+    if [[ "$path" == */\* && "${dir%/*}" == "${path%/\*}" ]]; then
+      return 0
     elif [[ "$dir" == "$path" ]]; then
       return 0
     fi
@@ -202,23 +205,16 @@ excluded() {
 # Prints the directories (relative to <root>) with a package.json that the
 # parsed patterns (relative to <root>/<dir>) select, other than <dir>, sorted.
 workspace_children() {
-  local package_manager="$1" root="$2" dir="$3" parsed="$4" path child negated
+  local package_manager="$1" root="$2" dir="$3" parsed="$4" path child prefix=""
   local -a include=() exclude=() children=()
+  [[ "$dir" == "." ]] || prefix="$dir/"
   while IFS= read -r path; do
-    [[ -n "$path" ]] || continue
-    negated=false
-    if [[ "$path" == '!'* ]]; then
-      negated=true
-      path="${path#!}"
-    fi
     # <dir> itself is always a workspace and is never excluded.
-    [[ "$path" != "." ]] || continue
-    [[ "$dir" == "." ]] || path="$dir/$path"
-    if [[ "$negated" == true ]]; then
-      exclude+=("$path")
-    else
-      include+=("$path")
-    fi
+    case "$path" in
+      "" | . | !.) ;;
+      !*) exclude+=("$prefix${path#!}") ;;
+      *) include+=("$prefix$path") ;;
+    esac
   done <<<"$parsed"
 
   for path in "${include[@]}"; do
@@ -239,9 +235,10 @@ workspace_children() {
 # field of <root>/<dir>/package.json, one per line.
 yarn_patterns() {
   local root="$1" dir="$2" source patterns
-  source="$(escape_data "$dir")/package.json"
+  source="package.json"
+  [[ "$dir" == "." ]] || source="$(escape_data "$dir")/package.json"
   patterns="$(jq -r ".workspaces | $PATTERNS_JQ" "$root/$dir/package.json")" || {
-    error "The workspaces field of $source must be an array of non-empty strings without control characters, such as [\"packages/*\"]. The object form, {\"packages\": [...]}, is not supported: move the patterns up to the workspaces field."
+    error "Could not read the workspaces field of $source, which must be an array of non-empty strings without control characters, such as [\"packages/*\"]. The object form, {\"packages\": [...]}, is not supported: move the patterns up to the workspaces field."
     return 1
   }
   parse_patterns "$source" "$patterns"
@@ -250,7 +247,7 @@ yarn_patterns() {
 yarn_mode() {
   local root="$1"
   yarn_patterns "$root" "." >/dev/null || return 1
-  if [[ "$(jq 'has("workspaces")' "$root/package.json")" == "true" ]]; then
+  if [[ "$(jq '.workspaces != null' "$root/package.json")" == "true" ]]; then
     echo monorepo
   else
     echo single
