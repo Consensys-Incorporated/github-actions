@@ -36,6 +36,10 @@ at run time.
   `"packageManager": "yarn@4.19.0"` or `"packageManager": "pnpm@12.26.0"`. Earlier versions
   released a project without one as Yarn; now the action fails there (see
   [Behavior](#behavior)).
+- **Breaking change:** workspace patterns may only be exact paths and `<dir>/*`, each optionally
+  with a leading `!`. To migrate, replace `**` and other globs with a `<dir>/*` per directory
+  level that holds packages, or with exact paths: `packages/**` becomes, for example,
+  `packages/*` and `packages/nested/*`.
 
 ```yaml
 jobs:
@@ -93,18 +97,19 @@ Steps:
 2. Decide between a single package and a monorepo, and list the workspaces, without running the
    package manager:
    - **Yarn**: a monorepo if the root `package.json` has a `workspaces` field. Workspaces are
-     listed root first, as `yarn workspaces list` does. Patterns may be `<dir>/*` or literal
-     paths; anything else (`**`, braces, `..`) fails. Nested workspaces are followed.
+     listed root first, as `yarn workspaces list` does. Nested workspaces are followed.
    - **pnpm**: a monorepo if the root `pnpm-workspace.yaml` has a non-empty `packages` list. No
      file, no `packages` (for example a file with only settings or a catalog), `packages: []`, or
      a list with only `.` and `!` patterns means a single package. Only that file is read, with
      yq: `workspaces` fields, in the root `package.json` or in packages, are ignored, as pnpm
-     ignores them. Patterns may use `*` and `**` or be exact paths; a pattern that starts with `!`
-     excludes what it matches, wherever it is in the list. As in pnpm, there are no default
-     ignores such as `test`, but wildcards skip `node_modules`, `bower_components`, symbolic links
-     and names that start with `.`. Other patterns (braces, `?`, `[…]`, `..`, a name that starts
-     with `.` after a wildcard) fail. A workspace needs a `package.json`: `package.yaml` and
-     `package.json5` are not read. Workspaces are listed root first, then sorted.
+     ignores them. A workspace needs a `package.json`: `package.yaml` and `package.json5` are not
+     read. Workspaces are listed root first, then sorted.
+   - Patterns, in either file, may only be an exact path (`tools/cli`) or a path whose last
+     segment is `*` (`packages/*`, one level: not names that start with `.`, nor `node_modules`,
+     and for pnpm not `bower_components` or symbolic links), each optionally with a leading `!`,
+     which excludes what it matches wherever it is in the list. Any other pattern fails, naming
+     it: `**`, `*` elsewhere or as part of a name (`*/cli`, `packages/*/src`, `packages/a*`),
+     `?`, braces, brackets, `..`.
    - Both are implemented in the shared [`workspaces.sh`](../shared/scripts/workspaces.sh), whose
      usage text has the details.
 3. **Single package**: the notes are the body of the `## [<version>]` section of `CHANGELOG.md`,

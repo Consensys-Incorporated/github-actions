@@ -63,6 +63,14 @@ expect_failure() {
   fi
 }
 
+# Patterns that both package managers reject: only exact paths and
+# "<dir>/*", each optionally with a leading "!", are supported.
+UNSUPPORTED_PATTERNS=(
+  '**' 'packages/**' '**/x' 'packages/**/x' '*' '*/cli' 'packages/*/x' 'packages/a*' 'packages/*a'
+  'packages/.*' '!**/test' '!!packages/a' 'packages/!a' '../other' 'packages/../x' 'packages/./a' '/abs'
+  'packages//a' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' 'packages/@(a)' 'packages\a'
+)
+
 # --- detect-package-manager.sh -----------------------------------------------
 
 test_detect_package_manager() {
@@ -160,6 +168,7 @@ test_yarn() {
     pkg packages/a
     mkdir -p packages/no-manifest packages/node_modules/x
     pkg packages/node_modules
+    pkg packages/.hidden
     pkg tools/cli
     pkg packages/n '. + {private: true, workspaces: ["plugins/*"]}'
     pkg packages/n/plugins/p
@@ -174,10 +183,30 @@ test_yarn() {
   yarn_root "$dir" '[]'
   expect "yarn: an empty workspaces field is a monorepo" "monorepo" "$(workspaces mode yarn "$dir")"
 
-  for pattern in 'packages/**' 'packages/*/x' '*' 'packages/{a,b}' '../other'; do
-    yarn_root "$dir" "[\"$pattern\"]"
-    expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern" list yarn "$dir"
+  yarn_root "$dir" '["packages/*", "!packages/b", "tools/cli", "!tools/*", "!packages/n/plugins/p"]'
+  expect "yarn: ! excludes, wherever it is, from its own file's matches" \
+    ". packages/a packages/n packages/n/plugins/p" "$(workspaces list yarn "$dir")"
+
+  pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/*", "!plugins/p"]}'
+  yarn_root "$dir" '["packages/*"]'
+  expect "yarn: ! in a nested workspace" ". packages/a packages/b packages/n" "$(workspaces list yarn "$dir")"
+  pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/*"]}'
+
+  for pattern in "${UNSUPPORTED_PATTERNS[@]}"; do
+    yarn_root "$dir" "$(jq -n --arg pattern "$pattern" '[$pattern]')"
+    expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern '$pattern' in ./package.json." list yarn "$dir"
   done
+  yarn_root "$dir" '["packages/*/x"]'
+  expect_failure "yarn: mode rejects an unsupported pattern" "Unsupported workspace pattern 'packages/*/x'" mode yarn "$dir"
+  pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/**"]}'
+  yarn_root "$dir" '["packages/*"]'
+  expect_failure "yarn: rejects an unsupported pattern in a nested workspace" \
+    "Unsupported workspace pattern 'plugins/**' in packages/n/package.json." list yarn "$dir"
+  pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/*"]}'
+  yarn_root "$dir" '["a%b/**"]'
+  expect_failure "yarn: the pattern in the error is escaped" "Unsupported workspace pattern 'a%25b/**'" list yarn "$dir"
+  yarn_root "$dir" '[""]'
+  expect_failure "yarn: an empty pattern fails" "Could not read the workspaces of ./package.json." list yarn "$dir"
 
   jq -n '{name: "root", version: "1.0.0", packageManager: "yarn@4.19.0"}' >"$dir/package.json"
   expect "yarn: no workspaces field is a single package" "single" "$(workspaces mode yarn "$dir")"
@@ -210,9 +239,9 @@ test_pnpm() {
     pkg packages/grp/y
     pkg packages/nested/deep/z
     mkdir -p packages/no-manifest
-    pkg packages/node_modules/m
-    pkg packages/a/node_modules/m
-    pkg packages/bower_components/m
+    pkg packages/node_modules
+    pkg packages/bower_components
+    ln -s grp/x packages/link
     pkg packages/.hidden
     pkg tools/cli
     pkg tools/other
@@ -223,22 +252,22 @@ test_pnpm() {
   expect "pnpm: no pnpm-workspace.yaml is a single package" "single" "$(workspaces mode pnpm "$dir")"
   expect "pnpm: no pnpm-workspace.yaml lists the root" "." "$(workspaces list pnpm "$dir")"
 
-  printf 'packages:\n  - "packages/**"\n  - "!packages/grp/**"\n  - tools/cli\n  - "nested/**"\n' >"$dir/pnpm-workspace.yaml"
+  printf 'packages:\n  - "packages/*"\n  - "!packages/test"\n  - tools/cli\n  - "packages/grp/*"\n  - "!packages/grp/y"\n  - nested/x/test/y\n' >"$dir/pnpm-workspace.yaml"
   expect "pnpm: mode with packages" "monorepo" "$(workspaces mode pnpm "$dir")"
-  expect "pnpm: ** includes nested packages, ! excludes, exact paths, no default ignores" \
-    ". nested/x/test/y packages/a packages/b packages/nested/deep/z packages/test tools/cli" \
+  expect "pnpm: * is one level, ! excludes, exact paths, skipped directories" \
+    ". nested/x/test/y packages/a packages/b packages/grp/x tools/cli" \
     "$(workspaces list pnpm "$dir")"
 
   # A "!" pattern applies wherever it appears, before or after what it excludes.
-  printf 'packages:\n  - "!packages/b"\n  - "!**/test"\n  - "./packages/*"\n' >"$dir/pnpm-workspace.yaml"
-  expect "pnpm: ! before the patterns it excludes, * is one level" ". packages/a" "$(workspaces list pnpm "$dir")"
+  printf 'packages:\n  - "!packages/b"\n  - "!packages/test"\n  - "./packages/*"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: ! before the patterns it excludes" ". packages/a" "$(workspaces list pnpm "$dir")"
 
-  printf 'packages:\n  - packages/*/\n  - packages/*\n  - "*/cli"\n' >"$dir/pnpm-workspace.yaml"
-  expect "pnpm: duplicates, trailing slash, * in a leading segment" \
+  printf 'packages:\n  - packages/a\n  - "!packages/*"\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: !<dir>/* excludes an exact path" "monorepo ." "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
+
+  printf 'packages:\n  - packages/*/\n  - packages/*\n  - tools/cli/\n' >"$dir/pnpm-workspace.yaml"
+  expect "pnpm: duplicates, trailing slash" \
     ". packages/a packages/b packages/test tools/cli" "$(workspaces list pnpm "$dir")"
-
-  printf 'packages:\n  - "**"\n  - "!packages/**"\n  - "!nested"\n' >"$dir/pnpm-workspace.yaml"
-  expect "pnpm: ** at the root" ". nested/x/test/y tools/cli tools/other" "$(workspaces list pnpm "$dir")"
 
   printf 'packages:\n  - packages/missing\n  - missing/*\n' >"$dir/pnpm-workspace.yaml"
   expect "pnpm: patterns that match nothing" "monorepo ." "$(workspaces mode pnpm "$dir") $(workspaces list pnpm "$dir")"
@@ -271,11 +300,12 @@ test_pnpm() {
   expect "pnpm: packages' workspaces fields are ignored" ". packages/a" "$(workspaces list pnpm "$dir")"
 
   local pattern
-  for pattern in '../other' 'packages/../x' '/abs' 'packages/{a,b}' 'packages/?' 'packages/[ab]' 'packages/!(a)' \
-    'packages/.*' 'packages/*/.template' '**/.storybook' 'packages//a' '!!packages/a'; do
-    printf 'packages:\n  - %s\n' "'$pattern'" >"$dir/pnpm-workspace.yaml"
-    expect_failure "pnpm: rejects $pattern" "Unsupported pattern" list pnpm "$dir"
+  for pattern in "${UNSUPPORTED_PATTERNS[@]}"; do
+    printf 'packages:\n  - %s\n' "$(jq -n --arg pattern "$pattern" '$pattern')" >"$dir/pnpm-workspace.yaml"
+    expect_failure "pnpm: rejects $pattern" "Unsupported workspace pattern '$pattern' in pnpm-workspace.yaml." list pnpm "$dir"
   done
+  printf 'packages:\n  - "packages/**"\n' >"$dir/pnpm-workspace.yaml"
+  expect_failure "pnpm: mode rejects an unsupported pattern" "Unsupported workspace pattern 'packages/**'" mode pnpm "$dir"
 
   printf 'packages: packages/*\n' >"$dir/pnpm-workspace.yaml"
   expect_failure "pnpm: packages that is not a list fails" "Could not read the packages" mode pnpm "$dir"

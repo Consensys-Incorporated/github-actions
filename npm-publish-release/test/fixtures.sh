@@ -199,19 +199,19 @@ monorepo_fixture() {
 }
 
 # The monorepo fixture as a pnpm workspace, released as the same packages and
-# tags: b moves to packages/nested/b, found by "packages/**"; packages/internal
-# is excluded with "!"; tools/cli, an exact path, is already tagged, and its
-# own workspaces field, which pnpm ignores, lists an untagged package. The
-# root's workspaces field ("packages/*", which would miss packages/nested/b)
-# is ignored too.
+# tags: b moves to packages/nested/b, found by "packages/nested/*";
+# packages/internal is excluded with "!"; tools/cli, an exact path, is
+# already tagged, and its own workspaces field, which pnpm ignores, lists an
+# untagged package. The root's workspaces field ("packages/*", which would
+# miss packages/nested/b) is ignored too.
 pnpm_monorepo_fixture() {
   local dir="$1"
   monorepo_fixture "$dir"
   jq '. + {packageManager: "pnpm@12.26.0"}' package.json >p && mv p package.json
   mkdir -p packages/nested
   mv packages/b packages/nested/b
-  printf 'packages:\n  - "packages/**"\n  - "!packages/internal/**"\n  - tools/cli\n' >pnpm-workspace.yaml
-  pkg packages/internal/x @octo/x 1.0.0
+  printf 'packages:\n  - "packages/*"\n  - "packages/nested/*"\n  - "!packages/internal"\n  - tools/cli\n' >pnpm-workspace.yaml
+  pkg packages/internal @octo/x 1.0.0
   pkg tools/cli @octo/cli 1.0.0 false '. + {workspaces: ["plugins/*"]}'
   pkg tools/cli/plugins/p @octo/p 1.0.0
   commit_changes
@@ -995,7 +995,7 @@ test_pnpm_monorepo() {
   if [[ "$packages" == $'@octo/a\tpackages/a\t1.1.0\n@octo/b\tpackages/nested/b\t2.0.0' ]] &&
     grep -qx 'mode=monorepo' "$dir.out/github_output" &&
     grep -qxF 'Packages in pnpm-workspace.yaml: monorepo release.' <<<"$PREPARE_LOG"; then
-    pass "pnpm monorepo: packages from pnpm-workspace.yaml, with ** and !"
+    pass "pnpm monorepo: packages from pnpm-workspace.yaml, with <dir>/*, ! and exact paths"
   else
     fail "pnpm monorepo: released packages" "$packages" "$PREPARE_LOG"
   fi
@@ -1050,9 +1050,9 @@ test_pnpm_errors() {
   expect_prepare_failure "unsupported packageManager fails with its error in the log" "::error::Unsupported packageManager 'npm'"
 
   dir="$WORK/pnpm-unsupported-pattern"
-  (pnpm_monorepo_fixture "$dir" && printf 'packages:\n  - "packages/{a,b}"\n' >pnpm-workspace.yaml && commit_changes)
+  (pnpm_monorepo_fixture "$dir" && printf 'packages:\n  - "packages/**"\n' >pnpm-workspace.yaml && commit_changes)
   run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "pnpm: unsupported pattern fails" "Unsupported pattern 'packages/{a,b}'"
+  expect_prepare_failure "pnpm: unsupported pattern fails" "Unsupported workspace pattern 'packages/**' in pnpm-workspace.yaml."
 }
 
 # The scripts read pnpm-workspace.yaml from the working tree, so it must be

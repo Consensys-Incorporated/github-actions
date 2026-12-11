@@ -27,7 +27,7 @@ jobs:
   # committed, since the action requires the files it reads to be committed,
   # and that commit is passed as the release commit. The Yarn and pnpm
   # fixtures release the same packages and tags; the pnpm one lists them in
-  # pnpm-workspace.yaml, with "**", "!" and exact-path patterns.
+  # pnpm-workspace.yaml, with "<dir>/*", "!" and exact-path patterns.
   action:
     name: Action (${{ matrix.package-manager }})
     runs-on: ubuntu-latest
