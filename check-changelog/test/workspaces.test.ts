@@ -61,6 +61,14 @@ describe('detectPackageManager', () => {
       'pnpm@12.26.0\n',
       'pnpm@12.26.0+',
       'pnpm@https://example.com/pnpm.tgz',
+      'pnpm@012.26.0',
+      'pnpm@12.026.0',
+      'pnpm@12.26.0-',
+      'pnpm@12.26.0-..',
+      'pnpm@12.26.0-rc..1',
+      'pnpm@12.26.0\u0000',
+      ' pnpm@12.26.0',
+      '\npnpm@12.26.0',
     ]) {
       assert.throws(
         () => detectPackageManager({ packageManager }),

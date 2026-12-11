@@ -529,8 +529,9 @@ case_pnpm_without_package_manager() {
   pnpm_monorepo "$WORK/pnpm-without-package-manager" "$PNPM_WORKSPACE"
   jq 'del(.packageManager)' package.json >package.json.tmp
   mv package.json.tmp package.json
+  # With the field, this change and entry pass (as in case_pnpm_with_entry).
   echo "export const y = 2;" >>packages/pub/src/index.ts
-  changelog "$entry" >CHANGELOG.md
+  changelog "$entry" >packages/pub/CHANGELOG.md
   commit
   expect fail "pnpm: pnpm-workspace.yaml without packageManager" "$missing_package_manager"
 }
