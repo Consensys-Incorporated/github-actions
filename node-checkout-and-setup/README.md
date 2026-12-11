@@ -21,6 +21,10 @@ without a valid `packageManager` field. Earlier versions installed such a projec
 for example, `"packageManager": "yarn@4.19.0"` to the root `package.json`. `skip-install: true`
 jobs are not affected.
 
+**Breaking change:** with Yarn, a low-risk job that installs now fails if the `workspaces` field
+of `package.json` is not an array of strings. Earlier versions also read the object form,
+`{"packages": [...]}`; move its list up to `workspaces`.
+
 Ported from
 [`MetaMask/action-checkout-and-setup`](https://github.com/MetaMask/action-checkout-and-setup) v3.
 Replaces [`MetaMask/action-retry-command`](https://github.com/MetaMask/action-retry-command).
@@ -115,8 +119,8 @@ The cache key is `node-modules-<os>-<arch>-<node version>-<hash>`. For Yarn the 
 pnpm's build-script allowlist (`onlyBuiltDependencies` and the like) can be in
 `pnpm-workspace.yaml` and is not in the lockfile.
 The cached paths are `node_modules` and `<workspace pattern>/node_modules`, plus
-`.yarn/install-state.gz` for Yarn. Yarn's workspace patterns come from `package.json`; pnpm's come
-from `pnpm-workspace.yaml`, without its negated patterns.
+`.yarn/install-state.gz` for Yarn. Yarn's workspace patterns come from the `workspaces` array of
+`package.json`; pnpm's come from `pnpm-workspace.yaml`, without its negated patterns.
 
 For pnpm, the cached `node_modules` holds the packages themselves (under `node_modules/.pnpm`), so
 a restored workspace works without pnpm's store. pnpm runs the build scripts it allows during the

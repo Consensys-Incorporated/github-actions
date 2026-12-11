@@ -40,6 +40,9 @@ at run time.
   with a leading `!`. To migrate, replace `**` and other globs with a `<dir>/*` per directory
   level that holds packages, or with exact paths: `packages/**` becomes, for example,
   `packages/*` and `packages/nested/*`.
+- **Breaking change:** with Yarn, `workspaces` must be an array, such as
+  `"workspaces": ["packages/*"]`. To migrate from `"workspaces": {"packages": [...]}`, move the
+  list up to `workspaces`.
 
 ```yaml
 jobs:
@@ -96,8 +99,10 @@ Steps:
    isn't exact, or any other package manager fails.
 2. Decide between a single package and a monorepo, and list the workspaces, without running the
    package manager:
-   - **Yarn**: a monorepo if the root `package.json` has a `workspaces` field. Workspaces are
-     listed root first, as `yarn workspaces list` does. Nested workspaces are followed.
+   - **Yarn**: a monorepo if the root `package.json` has a `workspaces` field, which must be an
+     array of patterns; the object form, `{"packages": [...]}`, fails. Workspaces are listed root
+     first, as `yarn workspaces list` does. Nested workspaces are followed, and their
+     `workspaces` fields must be arrays too.
    - **pnpm**: a monorepo if the root `pnpm-workspace.yaml` has a non-empty `packages` list. No
      file, no `packages` (for example a file with only settings or a catalog), `packages: []`, or
      a list with only `.` and `!` patterns means a single package. Only that file is read, with
