@@ -27,6 +27,7 @@ import {
   getPackageDir,
   getPackageJsonWorkspacePatterns,
   getPnpmWorkspacePatterns,
+  namesOnlyRoot,
 } from './workspaces.ts';
 
 type PackageJson = {
@@ -40,7 +41,13 @@ type ChangedPackage = { packageDir: string; newVersion?: string | undefined };
  * does not share a lockfile (pnpm's shared-workspace-lockfile=false, for
  * example), and a change to it is not a change to the package's code.
  */
-const LOCKFILE_NAMES = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
+const LOCKFILE_NAMES = new Set([
+  'bun.lock',
+  'npm-shrinkwrap.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+]);
 
 /**
  * The token that resumes workflow commands, while they are stopped.
@@ -150,18 +157,13 @@ async function readRepoFile(repoPath: string, filePath: string): Promise<string>
  */
 async function getWorkspacePatterns(repoPath: string): Promise<string[]> {
   const content = await readRepoFile(repoPath, 'package.json');
-  const packageJson = JSON.parse(content) as Record<string, unknown>;
+  const packageJson: unknown = JSON.parse(content);
   const packageManager = detectPackageManager(packageJson);
   switch (packageManager) {
     case 'yarn':
-      return getPackageJsonWorkspacePatterns(packageJson);
+      return getPackageJsonWorkspacePatterns(packageJson as Record<string, unknown>);
     case 'pnpm': {
-      // pnpm ignores the field, so it can't say which packages are workspaces.
-      if (packageJson.workspaces !== undefined) {
-        throw new Error(
-          'package.json has a workspaces field, but its packageManager is pnpm, which reads workspaces only from pnpm-workspace.yaml. Move the patterns to the packages key of pnpm-workspace.yaml and remove the field.',
-        );
-      }
+      // Like pnpm, ignore the workspaces field.
       let workspaceContent: string;
       try {
         workspaceContent = await readRepoFile(repoPath, 'pnpm-workspace.yaml');
@@ -544,10 +546,14 @@ async function main(argv: string[]): Promise<void> {
     workspacePatterns,
     getPackageJsonPaths(fullRepoPath, changedFiles),
   );
-  // The root is never a workspace package here, so patterns that match only
-  // the root (`packages: ['.']`) or nothing leave a single package.
+  // The root is never a workspace package here, so patterns that name only
+  // the root (`packages: ['.']`) leave a single package. Other patterns that
+  // match nothing are a mistake, not a single package.
   if (packageDirs.length === 0) {
-    console.log('The workspace patterns match no package other than the root.');
+    if (!namesOnlyRoot(workspacePatterns)) {
+      throw new Error('The workspace patterns match no package.');
+    }
+    console.log('The workspace patterns name only the root.');
     await checkSinglePackage();
     return;
   }

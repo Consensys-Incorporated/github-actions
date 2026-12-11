@@ -12,6 +12,7 @@ import {
   getPackageDir,
   getPackageJsonWorkspacePatterns,
   getPnpmWorkspacePatterns,
+  namesOnlyRoot,
 } from '../scripts/workspaces.ts';
 
 describe('detectPackageManager', () => {
@@ -30,6 +31,7 @@ describe('detectPackageManager', () => {
       detectPackageManager({ packageManager: 'yarn@4.0.0-rc.42+sha224.0a1b' }),
       'yarn',
     );
+    assert.equal(detectPackageManager({ packageManager: 'pnpm@1.0.0-0.rc-1.0a' }), 'pnpm');
   });
 
   const missing =
@@ -46,6 +48,12 @@ describe('detectPackageManager', () => {
   it('rejects a field that is not a string', () => {
     for (const packageManager of [42, null, true, ['pnpm@12.26.0'], { name: 'pnpm' }]) {
       assert.throws(() => detectPackageManager({ packageManager }), missing);
+    }
+  });
+
+  it('rejects a package.json that is not an object', () => {
+    for (const packageJson of [null, [], ['pnpm@12.26.0'], 'pnpm@12.26.0', 42]) {
+      assert.throws(() => detectPackageManager(packageJson), missing);
     }
   });
 
@@ -66,13 +74,17 @@ describe('detectPackageManager', () => {
       'pnpm@12.26.0-',
       'pnpm@12.26.0-..',
       'pnpm@12.26.0-rc..1',
+      'pnpm@1.0.0-01',
+      'pnpm@1.0.0-rc.01',
+      'pnpm@1.0.0+..',
+      'pnpm@1.0.0+a..b',
       'pnpm@12.26.0\u0000',
       ' pnpm@12.26.0',
       '\npnpm@12.26.0',
     ]) {
       assert.throws(
         () => detectPackageManager({ packageManager }),
-        /The packageManager field in package\.json must be pnpm@<version>, with an exact version .* "packageManager": "pnpm@<version>"\.$/u,
+        /The packageManager field in package\.json must be pnpm@<version>, with an exact SemVer version \(URL specs are not supported\), optionally followed by \+<hash>\. Set it to, for example, "packageManager": "pnpm@<version>"\.$/u,
         packageManager,
       );
     }
@@ -157,6 +169,18 @@ describe('getPnpmWorkspacePatterns', () => {
 
   it('rejects invalid YAML', () => {
     assert.throws(() => getPnpmWorkspacePatterns('packages: [\n'));
+  });
+});
+
+describe('namesOnlyRoot', () => {
+  it('is true for patterns that name only the root', () => {
+    assert.equal(namesOnlyRoot(['.']), true);
+    assert.equal(namesOnlyRoot(['./', '', '!packages/*']), true);
+  });
+
+  it('is false for a pattern that names another directory', () => {
+    assert.equal(namesOnlyRoot(['.', 'packages/*']), false);
+    assert.equal(namesOnlyRoot(['packages/a']), false);
   });
 });
 

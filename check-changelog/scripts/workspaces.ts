@@ -13,13 +13,13 @@ import { parse as parseYaml } from 'yaml';
 export type PackageManager = 'yarn' | 'pnpm';
 
 /**
- * A valid `packageManager` value, in the format Corepack requires:
- * `<name>@<version>` with an exact SemVer version (`X.Y.Z` without leading
- * zeros, optionally `-<prerelease>` with non-empty dot-separated
- * identifiers), optionally followed by `+<hash>`.
+ * A valid `packageManager` value; README.md states the rule. The version is
+ * SemVer 2.0.0 (no leading zeros, in numeric prerelease identifiers either),
+ * and the build part (`+<hash>`) has non-empty dot-separated identifiers. The
+ * shell scripts use the same expression.
  */
 const PACKAGE_MANAGER_PATTERN =
-  /^(?:yarn|pnpm)@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z.-]+)?$/u;
+  /^(yarn|pnpm)@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/u;
 
 /**
  * Reduces repository text to `[A-Za-z0-9._-]` before it goes into a message,
@@ -37,29 +37,34 @@ function toSafeText(value: string): string {
  * field, which is required: `pnpm@<version>` is pnpm and `yarn@<version>` is
  * Yarn.
  *
- * @param packageJson - The parsed root package.json.
+ * @param packageJson - The parsed root package.json, which may be any JSON
+ * value.
  * @returns The package manager. Throws if the field is missing, empty or not
  * a string, names another package manager, or has no exact version.
  */
-export function detectPackageManager(packageJson: Record<string, unknown>): PackageManager {
-  const field = packageJson.packageManager;
+export function detectPackageManager(packageJson: unknown): PackageManager {
+  const field =
+    typeof packageJson === 'object' && packageJson !== null && !Array.isArray(packageJson)
+      ? (packageJson as Record<string, unknown>).packageManager
+      : undefined;
   if (typeof field !== 'string' || field === '') {
     throw new Error(
       'The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as "packageManager": "pnpm@<version>" or "packageManager": "yarn@<version>".',
     );
   }
-  // The name as the error shows it: with whitespace or control characters
-  // around `yarn`, the value is malformed, not another package manager.
-  const name = toSafeText(field.split('@')[0] ?? '');
+  const match = PACKAGE_MANAGER_PATTERN.exec(field);
+  if (match) {
+    return match[1] as PackageManager;
+  }
+  // Reduced, the name is safe to show. With whitespace or control characters
+  // around yarn or pnpm, the value is malformed, not another package manager.
+  const name = toSafeText(field.split('@', 1)[0] as string);
   if (name !== 'yarn' && name !== 'pnpm') {
     throw new Error(`Unsupported packageManager '${name}' in package.json. Supported: yarn, pnpm.`);
   }
-  if (!PACKAGE_MANAGER_PATTERN.test(field)) {
-    throw new Error(
-      `The packageManager field in package.json must be ${name}@<version>, with an exact version (X.Y.Z, optionally -<prerelease>) and optionally +<hash>, as Corepack requires. Set it to, for example, "packageManager": "${name}@<version>".`,
-    );
-  }
-  return name;
+  throw new Error(
+    `The packageManager field in package.json must be ${name}@<version>, with an exact SemVer version (URL specs are not supported), optionally followed by +<hash>. Set it to, for example, "packageManager": "${name}@<version>".`,
+  );
 }
 
 /**
@@ -78,7 +83,7 @@ function toPatterns(value: unknown, source: string): string[] {
 
 /**
  * Reads the workspace patterns from the `workspaces` field of a root
- * package.json (array form only, as before pnpm support).
+ * package.json, array form only.
  *
  * @param packageJson - The parsed root package.json.
  * @returns The patterns, or an empty array if there is no `workspaces` array.
@@ -124,6 +129,19 @@ export function getPnpmWorkspacePatterns(content: string): string[] {
 function toManifestPattern(pattern: string): string {
   const dir = pattern.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
   return dir === '' || dir === '.' ? 'package.json' : `${dir}/package.json`;
+}
+
+/**
+ * Tells whether the patterns name only the root: every pattern without a
+ * leading `!` is `.`, `./` or empty, for example.
+ *
+ * @param patterns - The workspace patterns.
+ * @returns True if no pattern names a directory other than the root.
+ */
+export function namesOnlyRoot(patterns: string[]): boolean {
+  return patterns
+    .filter((pattern) => !pattern.startsWith('!'))
+    .every((pattern) => toManifestPattern(pattern) === 'package.json');
 }
 
 /**
