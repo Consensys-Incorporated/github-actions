@@ -4,11 +4,26 @@ For Yarn 4 and pnpm projects: checks out the repository (unless the workspace is
 repository), sets up Node.js and Corepack, and installs dependencies with `yarn --immutable` or
 `pnpm install --frozen-lockfile`, retrying up to 5 times. Optionally caches `node_modules`.
 
-The package manager comes from the `packageManager` field of the root `package.json`: `pnpm@<version>`
-selects pnpm, and `yarn@<version>` or no field selects Yarn. Unless `skip-install`, any other value
-fails. Corepack installs the version given there, so pnpm projects need no `pnpm/action-setup`
-step. For pnpm, the runner needs [`yq`](https://github.com/mikefarah/yq) (as on GitHub-hosted
-runners) to read `pnpm-workspace.yaml`.
+The package manager comes from the `packageManager` field of the root `package.json`, which a job
+that installs requires: `pnpm@<version>` selects pnpm and `yarn@<version>` selects Yarn. The value
+must have an exact SemVer version and an optional `+<hash>`; URL specs are not supported. The usage
+text of the shared [`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has
+the rule. Unless `skip-install`, a missing field, a value that isn't a string, a bare `pnpm` or
+`yarn`, a version that isn't exact, or any other package manager fails. Corepack installs the
+version given there, so pnpm projects need no `pnpm/action-setup` step. For pnpm, the runner needs
+[`yq`](https://github.com/mikefarah/yq) (as on GitHub-hosted runners) to read
+`pnpm-workspace.yaml`. The action runs scripts from the repository's `shared/` directory, which
+`uses: <owner>/github-actions/node-checkout-and-setup@<ref>` downloads with it; a copy of
+`node-checkout-and-setup/` alone doesn't work.
+
+**Breaking change:** a job that installs (`skip-install: false`, high-risk or not) now fails
+without a valid `packageManager` field. Earlier versions installed such a project with Yarn. Add,
+for example, `"packageManager": "yarn@4.19.0"` to the root `package.json`. `skip-install: true`
+jobs are not affected.
+
+**Breaking change:** with Yarn, a low-risk job that installs now fails if the `workspaces` field
+of `package.json` is not an array of non-empty strings. Earlier versions also read the object form,
+`{"packages": [...]}`; move its list up to `workspaces`.
 
 Ported from
 [`MetaMask/action-checkout-and-setup`](https://github.com/MetaMask/action-checkout-and-setup) v3.
@@ -75,24 +90,24 @@ jobs:
      ref, as needed and unless already in the workspace: from `raw.githubusercontent.com` for a
      public repository, otherwise with `gh api` and the job token. The lockfile and
      `pnpm-workspace.yaml` are written to the workspace root, where the cache key can hash them,
-     and the checkout overwrites them. If `package.json` can't be downloaded, the cache paths
-     fall back as below and the lookup in step 2 uses Yarn's key; step 3 then reads the real
-     package manager.
+     and the checkout overwrites them. Each download is retried once, unless the file doesn't
+     exist at the ref.
    - In a workspace that is already a git repository, nothing is downloaded: its files belong to
      the commit checked out, which may differ from `ref` or the triggering commit. Without
      `node-version`, the action fails there if there is no `.nvmrc`.
-   - Without a root `package.json` or, for pnpm, when `pnpm-workspace.yaml` can't be downloaded,
-     the workspace patterns are not known. The cache paths then fall back to every `node_modules`
-     outside another `node_modules` (`**/node_modules`, `!**/node_modules/**/node_modules`), plus
-     `.yarn/install-state.gz`. Without a root `package.json`, unless `skip-install`, the action
-     then fails at the check in step 3.
+   - The action fails if the root `package.json` is missing or can't be downloaded, or if its
+     `packageManager` is missing or invalid.
+   - For pnpm, if `pnpm-workspace.yaml` can't be downloaded, the workspace patterns are not known:
+     the cache paths fall back to every `node_modules` outside another `node_modules`
+     (`**/node_modules`, `!**/node_modules/**/node_modules`), and there is no lookup in step 2.
 2. With `cache-node-modules` in a low-risk job, look up the cache key without downloading. On a
    hit, the job's purpose (warming the cache) is met and the remaining steps are skipped.
 3. If the workspace is not a git repository, check out `ref` with `fetch-depth: 1` and
    `persist-credentials`. Otherwise leave the workspace as it is, and warn if `ref` (which then has
    no effect) or `persist-credentials: true` is given. Unless `skip-install`, read the package
-   manager from the checked-out `package.json`, and fail if there is no root `package.json` or no
-   lockfile for that package manager. Set up Node.js and run `corepack enable`.
+   manager from the checked-out `package.json`, and fail if there is no root `package.json`, if its
+   `packageManager` is missing or invalid, or if there is no lockfile for that package manager.
+   Set up Node.js and run `corepack enable`.
 4. Low-risk: restore `node_modules` from the cache. On a hit, run `yarn allow-scripts` if it is
    installed (Yarn only). On a miss, restore Yarn's download cache or pnpm's store with
    `actions/setup-node` and install.
@@ -104,8 +119,8 @@ The cache key is `node-modules-<os>-<arch>-<node version>-<hash>`. For Yarn the 
 pnpm's build-script allowlist (`onlyBuiltDependencies` and the like) can be in
 `pnpm-workspace.yaml` and is not in the lockfile.
 The cached paths are `node_modules` and `<workspace pattern>/node_modules`, plus
-`.yarn/install-state.gz` for Yarn. Yarn's workspace patterns come from `package.json`; pnpm's come
-from `pnpm-workspace.yaml`, without its negated patterns.
+`.yarn/install-state.gz` for Yarn. Yarn's workspace patterns come from the `workspaces` array of
+`package.json`; pnpm's come from `pnpm-workspace.yaml`, without its negated patterns.
 
 For pnpm, the cached `node_modules` holds the packages themselves (under `node_modules/.pnpm`), so
 a restored workspace works without pnpm's store. pnpm runs the build scripts it allows during the

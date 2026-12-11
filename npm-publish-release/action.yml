@@ -25,10 +25,10 @@ outputs:
 runs:
   using: composite
   steps:
-    # Reads manifests and changelogs only. No Yarn, npm or Node.js runs in this
-    # action: the job holds a token with contents: write. BASH_ENV and ENV are
-    # cleared so that values an earlier step wrote to $GITHUB_ENV do not run
-    # code in these steps.
+    # Reads manifests, pnpm-workspace.yaml and changelogs only. No package
+    # manager or Node.js runs in this action: the job holds a token with
+    # contents: write. BASH_ENV and ENV are cleared so that values an earlier
+    # step wrote to $GITHUB_ENV do not run code in these steps.
     - name: Prepare release
       id: prepare
       shell: bash

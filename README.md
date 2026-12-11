@@ -34,12 +34,17 @@ Each action's README documents it; an action without one is linked to its `actio
   one Gradle cache entry shared by every job.
 - [`node-checkout-and-setup`](node-checkout-and-setup): checks out a Yarn 4 or pnpm project if
   needed, sets up Node.js and Corepack, and installs dependencies, optionally caching
-  `node_modules`. Use it instead of setting up a package manager by hand.
+  `node_modules`. Use it instead of setting up a package manager by hand. A job that installs
+  requires the root `package.json`'s `packageManager` field, and with Yarn a `workspaces` field,
+  if any, that is an array.
 - [`npm-is-release`](npm-is-release): on a push, decides whether the pushed commit is a release.
 - [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
   workspace packages whose version is not on npm yet.
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,
-  with notes from the changelog, and tags each released package in a monorepo.
+  with notes from the changelog, and tags each released package in a monorepo. Supports Yarn and
+  pnpm workspaces, with exact-path and `<dir>/*` patterns, and requires the root `package.json`'s
+  `packageManager` field. Needs bash 5 and jq 1.7 or later (not ubuntu-22.04), and for pnpm
+  workspaces mikefarah yq v4, which GitHub-hosted runners provide.
 - [`renovatebot`](renovatebot): runs Renovate with a GitHub App.
 - [`slack-notify`](slack-notify/action.yml): posts a notification to a Slack channel.
 
@@ -62,11 +67,20 @@ Three actions release packages from a push, each in its own job, in this order:
    its `IS_RELEASE` output as a job output, and run the jobs below only if it is `'true'`.
 2. [`npm-publish-release`](npm-publish-release) creates the GitHub release `v<version>` and, in a
    monorepo, pushes a `<name>@<version>` tag per released package. Its job has
-   `contents: write`, and nothing from the repository may run in it.
+   `contents: write`, and nothing from the repository may run in it. It needs bash 5 and jq 1.7
+   or later, so not ubuntu-22.04. The root `package.json`
+   must name the package manager in its `packageManager` field, such as `"yarn@4.19.0"` or
+   `"pnpm@12.26.0"`. It finds a monorepo's packages in the `workspaces` array of `package.json`
+   (Yarn) or in `pnpm-workspace.yaml` (pnpm); patterns may only be exact paths and `<dir>/*`,
+   each optionally with a leading `!`. A monorepo needs a `release.config.json` with
+   `{"versioningStrategy": "independent"}`, and every changelog needs `## [<version>]` headings;
+   Changesets' `## <version>` headings are not accepted.
 3. [`npm-publish`](npm-publish) publishes to npm, with OIDC, every public package whose version
-   is not there yet. Run it with `dry-run: true` in one job, then with `dry-run: false` in a job
-   with `id-token: write`, typically in an environment such as `npm-publish`. Neither job installs
-   or builds: build in another job and restore the output as an artifact.
+   is not there yet. It supports Yarn projects only for now; pnpm support is tracked in
+   [#68](https://github.com/Consensys-Incorporated/github-actions/issues/68). Run it with
+   `dry-run: true` in one job, then with `dry-run: false` in a job with `id-token: write`,
+   typically in an environment such as `npm-publish`. Neither job installs or builds: build in
+   another job and restore the output as an artifact.
 
 Only `IS_RELEASE` passes between these jobs. The other two read the versions from the checked-out
 release commit, and `npm-publish` also restores the build output from a build job.
