@@ -93,12 +93,14 @@ from:
     directory, or a directory path followed by `/*`, such as `packages/*`, which matches the
     directories directly under it whose names don't start with `.`. List nested packages with a
     pattern of their own: `packages/group/*` for `packages/group/foo`.
-  - Either form may start with `!` to exclude the directories it matches, wherever it is in the
-    list.
-  - Any other pattern fails the check, naming the pattern: `**`, a `*` that is not the whole
-    last segment (`packages/*/src`, `packages/foo-*`), other glob syntax (`?`, `[...]`, `{...}`,
-    `(...)`, `\`, a `!` anywhere but at the start), a leading `/`, and empty, `.` or `..`
-    segments. A leading `./` and trailing slashes are allowed.
+  - Either form may start with `!` to exclude directories, wherever it is in the list. `!<dir>/*`
+    excludes every directory directly under `<dir>`, including one whose name starts with `.`
+    that another pattern lists by its exact path: `!packages/*` excludes `packages/.hidden`.
+  - Any other pattern fails the check, naming the pattern: `**`, a `*` without a directory path
+    before it (`*`, `!*`, `./*`), a `*` that is not the whole last segment (`packages/*/src`,
+    `packages/foo-*`), other glob syntax (`?`, `[...]`, `{...}`, `(...)`, `\`, a `!` anywhere
+    but at the start), a leading `/`, and empty, `.` or `..` segments. A leading `./` and
+    trailing slashes are allowed.
   - No directory is excluded by default: `packages/*` matches `packages/test`.
 - Each changed file belongs to the deepest package that contains it: with packages at
   `packages/group` and `packages/group/foo`, a change in `packages/group/foo` needs an entry only
@@ -121,11 +123,11 @@ from:
 `packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull request.
 Other patterns that match no package fail the check.
 
-The supported patterns match the directories they match in pnpm and in Yarn 4, with one known
-exception: in Yarn, `!<dir>/*` also excludes a directory under `<dir>` whose name starts with `.`
-and that another pattern lists by its exact path; this check, like pnpm, includes it. Unlike
-Yarn, the check doesn't follow nested workspaces: a `workspaces` field in a package's own
-`package.json` is not read. Yarn 1 was not checked.
+The supported patterns match the directories they match in Yarn 4, and in pnpm except for one
+case: pnpm doesn't let `!<dir>/*` exclude a directory whose name starts with `.` and that another
+pattern lists by its exact path, while this check excludes it. Unlike Yarn, the check doesn't
+follow nested workspaces: a `workspaces` field in a package's own `package.json` is not read.
+Yarn 1 was not checked.
 
 A change to a `catalog:` entry in `pnpm-workspace.yaml`, or to Yarn `resolutions`, changes what a
 package's dependencies resolve to without changing a file in the package, so it needs no changelog

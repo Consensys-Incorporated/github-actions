@@ -10414,15 +10414,15 @@ function parsePattern(pattern) {
   const segments = dir.split("/");
   const wildcard = segments.at(-1) === "*";
   const literals = wildcard ? segments.slice(0, -1) : segments;
-  const isSupported = literals.every(
+  const isSupported = literals.length > 0 && literals.every(
     (segment) => segment !== "" && segment !== "." && segment !== ".." && !GLOB_CHARACTERS.test(segment)
   );
   if (!isSupported) {
     throw new Error(
-      `Unsupported workspace pattern ${JSON.stringify(pattern)}. A pattern must be a directory path, such as packages/foo, or a directory path followed by /*, such as packages/*, optionally with a leading !. Other glob syntax, such as ** or a * anywhere else, is not supported.`
+      `Unsupported workspace pattern ${JSON.stringify(pattern)}. A pattern must be a directory path, such as packages/foo, or a directory path followed by /*, such as packages/*, optionally with a leading !. Other glob syntax, such as ** or a * anywhere else (a bare * included), is not supported.`
     );
   }
-  return { exclude, dir: literals.length > 0 ? literals.join("/") : ".", wildcard };
+  return { exclude, dir: literals.join("/"), wildcard };
 }
 function namesOnlyRoot(patterns) {
   return patterns.filter((pattern) => !pattern.startsWith("!")).every((pattern) => normalizeDir(pattern) === ".");
@@ -10433,7 +10433,7 @@ function createWorkspaceMatcher(patterns) {
     const parent = path.posix.dirname(dir);
     const name = path.posix.basename(dir);
     return parsed.some(
-      (pattern) => pattern.exclude === exclude && (pattern.wildcard ? pattern.dir === parent && !name.startsWith(".") : pattern.dir === dir)
+      (pattern) => pattern.exclude === exclude && (pattern.wildcard ? pattern.dir === parent && (exclude || !name.startsWith(".")) : pattern.dir === dir)
     );
   };
   return (dir) => matchesAny(dir, false) && !matchesAny(dir, true);
