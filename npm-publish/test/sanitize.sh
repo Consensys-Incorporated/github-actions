@@ -224,10 +224,14 @@ catalog:
   }
   check "monorepo: aliases are resolved in the rewritten pnpm-workspace.yaml" anchors_resolved
 
-  monorepo bad-pattern
-  printf 'packages:\n  - "packages/{a,b}"\n' >"$PROJECT/pnpm-workspace.yaml"
-  run_sanitize
-  check "monorepo: a pattern workspaces.sh doesn't support is rejected" rejected "Unsupported pattern 'packages/{a,b}'"
+  # workspaces.sh supports only exact paths and `<dir>/*`.
+  for pattern in 'packages/{a,b}' 'packages/**' '*'; do
+    monorepo bad-pattern
+    printf 'packages:\n  - "%s"\n' "$pattern" >"$PROJECT/pnpm-workspace.yaml"
+    run_sanitize
+    check "monorepo: pattern '$pattern', which workspaces.sh doesn't support, is rejected" \
+      rejected "Unsupported workspace pattern '$pattern' in "
+  done
 fi
 
 if ((failures > 0)); then
