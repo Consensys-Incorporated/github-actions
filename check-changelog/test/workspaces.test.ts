@@ -118,9 +118,29 @@ describe('getPackageJsonWorkspacePatterns', () => {
     ]);
   });
 
-  it('returns no patterns without a workspaces array', () => {
+  it('returns no patterns without a workspaces field', () => {
     assert.deepEqual(getPackageJsonWorkspacePatterns({}), []);
-    assert.deepEqual(getPackageJsonWorkspacePatterns({ workspaces: { packages: ['a/*'] } }), []);
+    assert.deepEqual(getPackageJsonWorkspacePatterns({ workspaces: [] }), []);
+  });
+
+  it('rejects the object form', () => {
+    for (const workspaces of [{ packages: ['a/*'] }, {}]) {
+      assert.throws(
+        () => getPackageJsonWorkspacePatterns({ workspaces }),
+        /^Error: The workspaces field in package\.json must be a list of strings\. The object form, \{"packages": \[\.\.\.\]\}, is not supported/u,
+      );
+    }
+  });
+
+  it('rejects any other value that is not a list', () => {
+    for (const workspaces of [null, 'packages/*', 42, true]) {
+      assert.throws(
+        () => getPackageJsonWorkspacePatterns({ workspaces }),
+        (error: Error) =>
+          error.message === 'The workspaces field in package.json must be a list of strings.',
+        String(workspaces),
+      );
+    }
   });
 
   it('rejects a pattern that is not a string', () => {

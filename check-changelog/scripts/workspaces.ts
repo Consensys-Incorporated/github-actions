@@ -82,16 +82,24 @@ function toPatterns(value: unknown, source: string): string[] {
 
 /**
  * Reads the workspace patterns from the `workspaces` field of a root
- * package.json, array form only.
+ * package.json, which must be an array of strings if present.
  *
  * @param packageJson - The parsed root package.json.
- * @returns The patterns, or an empty array if there is no `workspaces` array.
+ * @returns The patterns, or an empty array if there is no `workspaces` field.
+ * Throws for any other value, such as the object form
+ * (`{"packages": [...]}`).
  */
 export function getPackageJsonWorkspacePatterns(packageJson: Record<string, unknown>): string[] {
-  if (!Array.isArray(packageJson.workspaces)) {
+  const { workspaces } = packageJson;
+  if (workspaces === undefined) {
     return [];
   }
-  return toPatterns(packageJson.workspaces, 'The workspaces field in package.json');
+  if (typeof workspaces === 'object' && workspaces !== null && !Array.isArray(workspaces)) {
+    throw new Error(
+      'The workspaces field in package.json must be a list of strings. The object form, {"packages": [...]}, is not supported: make the packages list the value of workspaces.',
+    );
+  }
+  return toPatterns(workspaces, 'The workspaces field in package.json');
 }
 
 /**

@@ -316,6 +316,17 @@ case_patterns_match_no_package() {
   expect fail "workspace patterns that match no package" "The workspace patterns match no package."
 }
 
+case_yarn_workspaces_object_form() {
+  monorepo "$WORK/yarn-workspaces-object-form"
+  jq '.workspaces = {packages: .workspaces}' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect fail "Yarn: workspaces object form" \
+    'The object form, {"packages": [...]}, is not supported'
+}
+
 case_unsupported_package_manager() {
   monorepo "$WORK/unsupported-package-manager"
   jq '.packageManager = "bun@1.3.0"' package.json >package.json.tmp
@@ -514,6 +525,18 @@ case_pnpm_with_workspaces_field() {
   changelog "$entry" >packages/pub/CHANGELOG.md
   commit
   expect pass "pnpm: the workspaces field is ignored" \
+    "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+# The object form, which fails under Yarn, is ignored too.
+case_pnpm_with_workspaces_object() {
+  pnpm_monorepo "$WORK/pnpm-with-workspaces-object" "$PNPM_WORKSPACE"
+  jq '.workspaces = {packages: ["tools/*"]}' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect pass "pnpm: the workspaces object form is ignored" \
     "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
 }
 
