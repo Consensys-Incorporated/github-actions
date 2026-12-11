@@ -110,10 +110,10 @@ fi
 write_output "nvmrc-path" "$nvmrc_path"
 
 # package.json gives the package manager and the workspace node_modules paths
-# to cache. Without it, the package manager is taken to be Yarn and the cache
-# falls back to the broad **/node_modules path. A checkout without a root
-# package.json is not a project the action can install; the "Detect package
-# manager" step fails there.
+# to cache. Without it, the package manager is not known: the cache falls back
+# to the broad **/node_modules path, and there is no cache check before setup.
+# A checkout without a root package.json is not a project the action can
+# install; the "Detect package manager" step fails there.
 package_json_path=""
 if [[ -s package.json ]]; then
   package_json_path="package.json"
@@ -127,17 +127,34 @@ fi
 write_output "package-json-path" "$package_json_path"
 
 # The package manager, lockfile and pnpm-workspace.yaml are used only for the
-# node_modules cache, in a low-risk job that installs. Elsewhere they are not
-# read, so a packageManager the action can't install with (npm, Bun) does not
-# fail a skip-install or high-risk job here. A job that installs reads the
-# package manager again, from the checked-out package.json.
+# node_modules cache, in a low-risk job that installs. Elsewhere packageManager
+# is not read here, so a skip-install or high-risk job doesn't fail on it.
+#
+# Nor does this step fail on it: a job that installs reads packageManager again
+# from the checked-out package.json, in the "Detect package manager" step,
+# which fails if it is missing or invalid. Here, without a package.json (not
+# downloaded yet, or the download failed) or without a valid packageManager,
+# the package manager is left unknown: compute-cache-paths.sh falls back to the
+# broad paths, and there is no cache check before setup.
 package_manager=""
 lockfile=""
 lockfile_available="false"
 pnpm_workspace_path=""
 pnpm_workspace_missing="false"
-if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" ]]; then
-  detected="$("$ACTION_PATH/../shared/scripts/detect-package-manager.sh" "$package_json_path")"
+detected=""
+if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" && -n "$package_json_path" ]]; then
+  # The script's ::error:: would be an annotation on a step that goes on, so
+  # its message goes into a warning instead. The script reduces anything from
+  # package.json in it to [A-Za-z0-9._-].
+  error_file="$METADATA_DIR/detect-package-manager.err"
+  if ! detected="$("$ACTION_PATH/../shared/scripts/detect-package-manager.sh" "$package_json_path" 2>"$error_file")"; then
+    detected=""
+    reason="$(sed -n 's/^::error:://p' "$error_file" | head -n 1)"
+    echo "::warning::Can't tell the package manager before checkout: ${reason:-detect-package-manager.sh failed.} Caching **/node_modules instead, and not checking for a cache hit before setup. The \"Detect package manager\" step checks package.json again after checkout."
+  fi
+  rm -f "$error_file"
+fi
+if [[ -n "$detected" ]]; then
   read -r package_manager lockfile <<<"$detected"
 
   # hashFiles() only sees the workspace, so the files in the cache key (the

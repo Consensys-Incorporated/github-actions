@@ -29,6 +29,10 @@ at run time.
   While the job holds a `contents: write` token, such code could change what later steps run
   (through `$GITHUB_ENV` or `$GITHUB_PATH`) or the files this action reads. Build and publish in
   other jobs.
+- **Breaking change:** the root `package.json` must have a `packageManager` field, such as
+  `"packageManager": "yarn@4.19.0"` or `"packageManager": "pnpm@12.26.0"`. Earlier versions
+  released a project without one as Yarn; now the action fails there (see
+  [Behavior](#behavior)).
 
 ```yaml
 jobs:
@@ -77,9 +81,12 @@ creating anything unless:
 Steps:
 
 1. Read the root `package.json`: `version` (must be valid SemVer) and `repository.url` (must be
-   `https:` or `git+https:`). Its `packageManager` field names the package manager: `pnpm@…` for
-   pnpm, `yarn@…` or none for Yarn. Any other package manager fails, and so does a project
-   without the field that has a `pnpm-workspace.yaml`.
+   `https:` or `git+https:`). Its `packageManager` field, which is required, names the package
+   manager: `pnpm@<version>` for pnpm, `yarn@<version>` for Yarn. The value must have the format
+   Corepack requires, with an exact version and an optional `+<hash>`; the usage text of the
+   shared [`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has the
+   rule. A missing field, a value that isn't a string, a bare `pnpm` or `yarn`, a version that
+   isn't exact, or any other package manager fails.
 2. Decide between a single package and a monorepo, and list the workspaces, without running the
    package manager:
    - **Yarn**: a monorepo if the root `package.json` has a `workspaces` field. Workspaces are

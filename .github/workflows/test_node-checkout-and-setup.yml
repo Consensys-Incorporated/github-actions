@@ -115,6 +115,10 @@ jobs:
           # Without package.json, neither the package manager nor its
           # workspace patterns are known: every top-level node_modules.
           PACKAGE_JSON_FILE="" check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
+          # With package.json but no valid packageManager in it, the package
+          # manager is not known either.
+          PACKAGE_MANAGER="" PACKAGE_JSON_FILE="$FIXTURE/package.json" \
+            check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
 
           echo '{"workspaces":{"packages":["a/*","b","a/*"]}}' > "$tmp/object.json"
           PACKAGE_JSON_FILE="$tmp/object.json" check $'.yarn/install-state.gz\nnode_modules\na/*/node_modules\nb/node_modules'
@@ -265,33 +269,70 @@ jobs:
           grep -qx "package-json-path=" "$GITHUB_OUTPUT"
           grep -qx "package-manager=" "$GITHUB_OUTPUT"
 
-      # The package manager matters only to a low-risk job that installs. A
-      # skip-install or high-risk job must not fail on one the action can't
-      # install with; a low-risk job that installs fails, with the error.
-      - name: download-metadata.sh reads packageManager only for a low-risk install
+      # The package manager matters here only to a low-risk job that installs.
+      # A skip-install or high-risk job doesn't read packageManager at all. A
+      # low-risk job that installs reads it, but doesn't fail on a missing or
+      # invalid one before checkout: it warns, leaves the package manager
+      # unknown (fallback cache paths, no lookup before setup), and the
+      # "Detect package manager" step fails after checkout.
+      - name: download-metadata.sh reads packageManager only for a low-risk install, and doesn't fail on it
         env:
           ACTION_PATH: ${{ github.workspace }}/node-checkout-and-setup
           OWNER_AND_REPO: ${{ github.repository }}
         run: |
+          # run <package.json> <VAR=value>...: runs the script in a new
+          # checked-out workspace, which becomes the current directory, with
+          # its stdout in "$PWD.stdout".
           run() {
-            local dir
+            local json="$1" dir
+            shift
             dir="$(mktemp -d)"
             cd "$dir"
             git init -q
-            echo '{"packageManager":"npm@11.0.0"}' > package.json
+            printf '%s' "$json" > package.json
+            echo 'lockfileVersion: 9.0' > pnpm-lock.yaml
+            touch yarn.lock
             export GITHUB_OUTPUT="$dir.out"
             env "$@" CACHE_NODE_MODULES=true INPUT_NODE_VERSION=24.x COMMIT_HASH=does-not-exist \
-              REPO_VISIBILITY=public METADATA_DIR="$dir.meta" "$ACTION_PATH/scripts/download-metadata.sh"
+              REPO_VISIBILITY=public METADATA_DIR="$dir.meta" "$ACTION_PATH/scripts/download-metadata.sh" \
+              > "$dir.stdout" 2> "$dir.stderr"
+            cat "$dir.stdout" "$GITHUB_OUTPUT"
+            # Never an error annotation: the step goes on.
+            if grep -q '::error::' "$dir.stdout" "$dir.stderr"; then
+              echo "::error::Unexpected error from download-metadata.sh for $json ($*)"
+              exit 1
+            fi
           }
-          run IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=true
-          grep -qx "package-manager=" "$GITHUB_OUTPUT"
-          run IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=false
-          grep -qx "package-manager=" "$GITHUB_OUTPUT"
-          if run IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false 2>"$RUNNER_TEMP/stderr"; then
-            echo "::error::Expected failure for npm in a low-risk install"
-            exit 1
-          fi
-          grep -q "Unsupported packageManager 'npm'" "$RUNNER_TEMP/stderr"
+          for json in '{"packageManager":"npm@11.0.0"}' '{}' '{"packageManager":"pnpm"}' \
+            '{"packageManager":"pnpm@12"}' '{"packageManager":42}'; do
+            echo "::group::$json"
+            for risk in "IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=true" \
+              "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=false" "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=true"; do
+              # shellcheck disable=SC2086
+              run "$json" $risk
+              grep -qx "package-manager=" "$GITHUB_OUTPUT"
+              # Not read: no warning about it.
+              if grep -q "Can't tell the package manager" "$PWD.stdout"; then
+                echo "::error::packageManager was read for $json ($risk)"
+                exit 1
+              fi
+            done
+            run "$json" IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false
+            grep -qx "package-manager=" "$GITHUB_OUTPUT"
+            grep -qx "lockfile=" "$GITHUB_OUTPUT"
+            grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
+            # The warning gives detect-package-manager.sh's reason.
+            grep -q "^::warning::Can't tell the package manager before checkout: .*packageManager" "$PWD.stdout"
+            # Nothing is left in the metadata directory.
+            [[ -z "$(ls -A "$PWD.meta")" ]]
+            echo "::endgroup::"
+          done
+
+          # A valid one is read, and the lockfile in the workspace allows the
+          # lookup before setup.
+          run '{"packageManager":"pnpm@12.26.0"}' IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false
+          grep -qx "package-manager=pnpm" "$GITHUB_OUTPUT"
+          grep -qx "lockfile-available=true" "$GITHUB_OUTPUT"
 
       # The files in the pnpm cache key (pnpm-lock.yaml and
       # pnpm-workspace.yaml) go into the workspace, where hashFiles can see
@@ -970,33 +1011,46 @@ jobs:
           test ! -e "$FILE"
           test ! -e node_modules
 
-  # Any packageManager other than Yarn or pnpm fails before Node.js is set up,
-  # rather than installing with Yarn. With skip-install, the action never reads
-  # it, and sets up Node.js as for any other project.
-  unsupported-package-manager:
-    name: Unsupported packageManager (skip-install ${{ matrix.skip-install }})
+  # packageManager is required, as <yarn|pnpm>@<exact version>. A job that
+  # installs, high-risk or not, fails before Node.js is set up when it is
+  # missing or invalid, or names another package manager, rather than
+  # installing with Yarn. With skip-install, the action never reads it, and
+  # sets up Node.js as for any other project.
+  invalid-package-manager:
+    name: packageManager ${{ matrix.name }} (high-risk ${{ matrix.high-risk }}, skip-install ${{ matrix.skip-install }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        skip-install: ['false', 'true']
+        include:
+          - { name: npm, filter: '.packageManager = "npm@11.0.0"', high-risk: 'false', skip-install: 'false' }
+          - { name: npm, filter: '.packageManager = "npm@11.0.0"', high-risk: 'false', skip-install: 'true' }
+          - { name: missing, filter: 'del(.packageManager)', high-risk: 'false', skip-install: 'false' }
+          - { name: missing, filter: 'del(.packageManager)', high-risk: 'true', skip-install: 'false' }
+          - { name: missing, filter: 'del(.packageManager)', high-risk: 'false', skip-install: 'true' }
+          - { name: missing, filter: 'del(.packageManager)', high-risk: 'true', skip-install: 'true' }
+          - { name: not a string, filter: '.packageManager = {name: "yarn"}', high-risk: 'false', skip-install: 'false' }
+          - { name: bare name, filter: '.packageManager = "yarn"', high-risk: 'false', skip-install: 'false' }
+          - { name: inexact version, filter: '.packageManager = "yarn@4"', high-risk: 'false', skip-install: 'false' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: actions-repo
           persist-credentials: false
-      - name: Prepare fixture workspace with packageManager npm
+      - name: Prepare fixture workspace with packageManager ${{ matrix.name }}
+        env:
+          FILTER: ${{ matrix.filter }}
         run: |
           actions-repo/node-checkout-and-setup/test/prepare-workspace.sh
-          jq '.packageManager = "npm@11.0.0"' package.json > package.json.tmp
+          jq "$FILTER" package.json > package.json.tmp
           mv package.json.tmp package.json
-          git commit -q -am "Use npm"
+          git commit -q -am "Change packageManager"
       - name: Run action
         id: action
         continue-on-error: true
         uses: ./actions-repo/node-checkout-and-setup
         with:
-          is-high-risk-environment: false
+          is-high-risk-environment: ${{ matrix.high-risk }}
           node-version: 24.x
           skip-install: ${{ matrix.skip-install }}
       - name: Assert failure before Node.js setup

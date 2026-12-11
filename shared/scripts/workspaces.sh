@@ -20,8 +20,9 @@
 # Yarn reads the "workspaces" field of <root>/package.json (an array, or an
 # object with "packages"), and follows each workspace's own "workspaces"
 # field. A project is a monorepo if the root package.json has a "workspaces"
-# field. A pnpm-workspace.yaml fails: the project is probably a pnpm project
-# whose package.json doesn't name pnpm in "packageManager". Patterns may be "<dir>/*" or literal paths. The list is in the order
+# field. A pnpm-workspace.yaml is ignored, as Yarn ignores it: the caller has
+# read the package manager from the required "packageManager" field. Patterns
+# may be "<dir>/*" or literal paths. The list is in the order
 # `yarn workspaces list` uses: each workspace followed by its own nested
 # workspaces, children sorted at each level.
 #
@@ -140,20 +141,8 @@ yarn_workspace_children() {
   fi
 }
 
-# yarn_check_root <root>: fails if the project has a pnpm-workspace.yaml.
-# Without a "packageManager" field a project counts as Yarn, and a pnpm
-# project's packages would then go unlisted.
-yarn_check_root() {
-  local root="$1"
-  if [[ -e "$root/pnpm-workspace.yaml" || -L "$root/pnpm-workspace.yaml" ]]; then
-    error "The project has a pnpm-workspace.yaml, but package.json doesn't name pnpm in packageManager. Set packageManager to pnpm@<version>."
-    return 1
-  fi
-}
-
 yarn_mode() {
   local root="$1"
-  yarn_check_root "$root" || return 1
   if [[ "$(jq 'has("workspaces")' "$root/package.json")" == "true" ]]; then
     echo monorepo
   else
@@ -163,7 +152,6 @@ yarn_mode() {
 
 yarn_list() {
   local root="$1"
-  yarn_check_root "$root" || return 1
   declare -gA _visited_workspaces=([.]=1)
   _yarn_list_from "$root" "."
 }
