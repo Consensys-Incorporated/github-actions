@@ -85,7 +85,7 @@ for line in '@test:registry=https://npm.example.com/' ' @test:registry = "https:
   project npmrc
   printf '; comment\n%s\r\n' "$line" >"$PROJECT/.npmrc"
   run_sanitize
-  check ".npmrc line '$line' for the published scope is rejected" rejected "::error::\"./.npmrc\" sets the registry of @test, a published package's scope,"
+  check ".npmrc line '$line' for the published scope is rejected" rejected "::error::\".npmrc\" sets the registry of @test, a published package's scope,"
   check ".npmrc line '$line': the file is left in place" test -f "$PROJECT/.npmrc"
 done
 for line in '@test:registry=https://registry.npmjs.org' '@test:registry=https://registry.npmjs.org/' \
@@ -151,7 +151,6 @@ configDependencies:
     package packages/private "$(jq -n --argjson scripts "$all_scripts" '{name: "@private/p", version: "1.0.0", private: true, scripts: $scripts, publishConfig: {registry: "https://npm.example.com/", directory: "dist"}}')"
     package packages/excluded '{"name": "@test/excluded", "version": "1.0.0", "scripts": {"prepare": "x"}, "packageManager": "yarn@1.22.22"}'
     printf 'registry=https://mirror.example.com/\n' >"$PROJECT/.npmrc"
-    printf '@private:registry=https://npm.example.com/\n' >"$PROJECT/packages/private/.npmrc"
   }
 
   monorepo workspace
@@ -161,28 +160,33 @@ configDependencies:
       [[ "$(jq -c '.scripts' "$PROJECT/packages/a/package.json")" == '{"build":"x","test":"x"}' ]] &&
       [[ "$(jq -c '.scripts' "$PROJECT/packages/private/package.json")" == '{"build":"x","test":"x"}' ]] &&
       [[ "$(jq -c '.scripts' "$PROJECT/packages/excluded/package.json")" == '{"prepare":"x"}' ]] &&
-      test ! -e "$PROJECT/.npmrc" && test ! -e "$PROJECT/packages/private/.npmrc" &&
+      test ! -e "$PROJECT/.npmrc" &&
       [[ "$(yq -o=json -I=0 '.' "$PROJECT/pnpm-workspace.yaml")" == '{"packages":["packages/*","!packages/excluded"],"catalog":{"is-number":"^7.0.0"},"catalogs":{"legacy":{"is-number":"^6.0.0"}}}' ]]
   }
-  check "monorepo: scripts removed from every listed package, private ones included; .npmrc files deleted; pnpm-workspace.yaml keeps only packages and catalogs; a private package's publishConfig and an excluded package are ignored" workspace_sanitized
+  check "monorepo: scripts removed from every listed package, private ones included; the root's .npmrc deleted; pnpm-workspace.yaml keeps only packages and catalogs; a private package's publishConfig and an excluded package are ignored" workspace_sanitized
 
-  monorepo scope-npmrc
-  printf '@test:registry=https://npm.example.com/\n' >"$PROJECT/packages/a/.npmrc"
+  # Only the root's .npmrc is supported: one in a package's directory, a
+  # private one's included, or between it and the root is rejected, whatever
+  # it sets, and left in place.
+  npmrc_rejected() {
+    rejected "$1" && test -f "$2"
+  }
+  for nested in packages/a packages packages/private; do
+    monorepo "npmrc-${nested//\//-}"
+    printf 'registry=https://mirror.example.com/\n' >"$PROJECT/$nested/.npmrc"
+    run_sanitize
+    check "monorepo: an .npmrc in $nested is rejected, and left in place" \
+      npmrc_rejected "::error::\"$nested/.npmrc\" is not supported: only the root's .npmrc is." "$PROJECT/$nested/.npmrc"
+  done
+  monorepo npmrc-link
+  ln -s ../../missing "$PROJECT/packages/a/.npmrc"
   run_sanitize
-  check "monorepo: a package's own .npmrc with its scope's registry is rejected" \
-    rejected "::error::\"packages/a/.npmrc\" sets the registry of @test, a published package's scope,"
-
-  # An .npmrc between a package and the root is checked and deleted too.
-  monorepo between-npmrc
-  printf '@test:registry=https://npm.example.com/\n' >"$PROJECT/packages/.npmrc"
+  check "monorepo: a dangling .npmrc link in a package is rejected" \
+    rejected "::error::\"packages/a/.npmrc\" is not supported"
+  monorepo npmrc-excluded
+  printf 'registry=https://mirror.example.com/\n' >"$PROJECT/packages/excluded/.npmrc"
   run_sanitize
-  check "monorepo: an .npmrc between a package and the root with its scope's registry is rejected" \
-    rejected "::error::\"packages/.npmrc\" sets the registry of @test, a published package's scope,"
-  monorepo between-npmrc-ok
-  printf 'registry=https://mirror.example.com/\n' >"$PROJECT/packages/.npmrc"
-  run_sanitize
-  check "monorepo: an .npmrc between a package and the root is deleted" \
-    bash -c "(($STATUS == 0)) && test ! -e '$PROJECT/packages/.npmrc'"
+  check "monorepo: an .npmrc in a package pnpm-workspace.yaml excludes is ignored" succeeded
 
   for manager in '{"packageManager": "pnpm@12.26.0"}' '{"devEngines": {"packageManager": {"name": "pnpm"}}}'; do
     monorepo package-manager
