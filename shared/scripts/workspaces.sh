@@ -17,34 +17,44 @@
 # pnpm). <root> defaults to the current directory. Errors are printed to
 # stderr as ::error:: workflow commands, and the script exits with status 1.
 #
+# Patterns, in Yarn's "workspaces" and in pnpm-workspace.yaml's "packages",
+# are read the same way, relative to the file they are in. Only two forms are
+# supported, each optionally with a leading "!":
+#
+#   - an exact path, such as "tools/cli", which matches that directory;
+#   - a path whose last segment is "*", with exact segments before it, such as
+#     "packages/*", which matches each directory directly in "packages" whose
+#     name doesn't start with "." and isn't node_modules (or, for pnpm,
+#     bower_components or a symbolic link).
+#
+# A leading "./" and trailing "/" are dropped, and a pattern that is then
+# empty or "." names the root, which is always a workspace. A pattern with a
+# leading "!" excludes the directories it matches, wherever it appears in the
+# list. Any other pattern fails, naming the pattern: "**", "*" in another
+# segment or as part of a name, "?", braces, brackets, parentheses, "\",
+# absolute paths, and empty, "." or ".." segments.
+#
 # Yarn reads the "workspaces" field of <root>/package.json (an array, or an
 # object with "packages"), and follows each workspace's own "workspaces"
 # field. A project is a monorepo if the root package.json has a "workspaces"
 # field. A pnpm-workspace.yaml is ignored, as Yarn ignores it: the caller has
-# read the package manager from the required "packageManager" field. Patterns
-# may be "<dir>/*" or literal paths. The list is in the order
-# `yarn workspaces list` uses: each workspace followed by its own nested
-# workspaces, children sorted at each level.
+# read the package manager from the required "packageManager" field. The list
+# is in the order `yarn workspaces list` uses: each workspace followed by its
+# own nested workspaces, children sorted at each level.
 #
 # pnpm reads only the "packages" list of <root>/pnpm-workspace.yaml, with
 # mikefarah yq v4. The root package.json's "workspaces" field is ignored, as
 # pnpm ignores it. A project is a monorepo if that list has a pattern other
-# than "." that doesn't start with "!"; a missing file, a file without
-# "packages", or "packages: []" means a single package. Patterns may use "*"
-# (one directory level) and "**" (any number of levels, including none), or be
-# literal paths. A pattern starting with "!" excludes the directories it
-# matches, wherever it appears in the list. Packages' own "workspaces" fields
-# and nested pnpm-workspace.yaml files are ignored. Wildcards don't match names
-# that start with "." and don't descend into node_modules, bower_components or
-# symbolic links to directories, so a pattern with a name that starts with "."
-# after a wildcard fails. There are no other default ignores. After the root,
-# the list is sorted. pnpm's other manifest formats, package.yaml and
-# package.json5, are not read: a directory with only one of them is not a
+# than the root that doesn't start with "!"; a missing file, a file without
+# "packages", or "packages: []" means a single package. Packages' own
+# "workspaces" fields and nested pnpm-workspace.yaml files are ignored. After
+# the root, the list is sorted. pnpm's other manifest formats, package.yaml
+# and package.json5, are not read: a directory with only one of them is not a
 # workspace.
 #
-# Either way, a workspace is a directory with a package.json, and any other
-# pattern ("..", braces, "?", character classes) fails rather than being
-# misread. Workspace paths must not contain control characters.
+# Either way, a workspace is a directory with a package.json. Patterns must
+# be non-empty strings without control characters, and workspace paths must
+# not contain control characters.
 
 set -euo pipefail
 
@@ -80,62 +90,142 @@ check_paths() {
   done
 }
 
-# --- Yarn --------------------------------------------------------------------
+# --- Patterns ----------------------------------------------------------------
 
-# yarn_workspace_children <root> <dir>
+# The jq filter that reads a list of patterns: prints each, one per line, or
+# nothing for null. Fails unless the list is an array of non-empty strings
+# without control characters, so that each pattern is one line.
+readonly PATTERNS_JQ='
+  if . == null then empty
+  elif type != "array" then error("the patterns must be a list")
+  else .[]
+    | if type != "string" then error("patterns must be strings")
+      elif . == "" then error("patterns must not be empty")
+      elif test("[[:cntrl:]]") then error("patterns must not contain control characters")
+      else . end
+  end'
+
+# parse_pattern <pattern> <source>
 #
-# Prints the directories (relative to <root>) matched by the "workspaces"
-# patterns of <root>/<dir>/package.json that contain a package.json, sorted.
-# Supports the array and {"packages": [...]} forms, with patterns "<dir>/*"
-# and literal paths. Fails on any other pattern rather than misreading it.
-yarn_workspace_children() {
-  local root="$1" dir="$2" prefix pattern base child patterns
-  local -a children=()
-  if [[ "$dir" == "." ]]; then
-    prefix=""
-  else
-    prefix="$dir/"
+# Prints <pattern> as "!<path>" or "<path>": <path> without a leading "./" or
+# trailing "/", "." for the root. Fails, naming the pattern and <source> (the
+# file it is from, already escaped), unless <path> is an exact path or one
+# whose last segment is "*" with exact segments before it.
+parse_pattern() {
+  local pattern="$1" source="$2" negated="" path i
+  local -a segments
+  local unsupported='[][*?{}()!\\]'
+  path="$pattern"
+  if [[ "$path" == '!'* ]]; then
+    negated='!'
+    path="${path#!}"
   fi
-
-  patterns="$(jq -r '
-    (.workspaces // [])
-    | if type == "array" then . elif type == "object" then (.packages // []) else error("unsupported workspaces value") end
-    | .[]
-    | if type == "string" then . else error("workspace patterns must be strings") end
-  ' "$root/$dir/package.json")" || {
-    error "Could not read the workspaces of $(escape_data "$dir")/package.json."
-    return 1
-  }
-
-  while IFS= read -r pattern; do
-    [[ -n "$pattern" ]] || continue
-    pattern="${pattern#./}"
-    if [[ "$pattern" =~ (^|/)\.\.(/|$) ]]; then
-      error "Unsupported workspace pattern '$(escape_data "$pattern")' in $(escape_data "$dir")/package.json: '..' is not supported."
-      return 1
-    elif [[ "$pattern" =~ ^[^*?{}!\[]+/\*$ ]]; then
-      base="${pattern%/\*}"
-      for child in "$root/$prefix$base"/*/; do
-        [[ -d "$child" ]] || continue
-        child="${child%/}"
-        child="${child#"$root"/}"
-        case "${child##*/}" in
-          node_modules | .git | .yarn) continue ;;
-        esac
-        if [[ -f "$root/$child/package.json" ]]; then
-          children+=("$child")
-        fi
-      done
-    elif [[ "$pattern" =~ ^[^*?{}!\[]+$ ]]; then
-      pattern="${pattern%/}"
-      if [[ "$pattern" != "." && -f "$root/$prefix$pattern/package.json" ]]; then
-        children+=("$prefix$pattern")
-      fi
-    else
-      error "Unsupported workspace pattern '$(escape_data "$pattern")' in $(escape_data "$dir")/package.json. Only '<dir>/*' and literal paths are supported."
+  while [[ "$path" == ./* ]]; do
+    path="${path#./}"
+  done
+  while [[ "$path" == */ ]]; do
+    path="${path%/}"
+  done
+  if [[ -z "$path" || "$path" == "." ]]; then
+    printf '%s.\n' "$negated"
+    return 0
+  fi
+  IFS=/ read -ra segments <<<"$path"
+  for i in "${!segments[@]}"; do
+    if ((i > 0 && i == ${#segments[@]} - 1)) && [[ "${segments[i]}" == "*" ]]; then
+      continue
+    fi
+    if [[ -z "${segments[i]}" || "${segments[i]}" == "." || "${segments[i]}" == ".." || "${segments[i]}" =~ $unsupported ]]; then
+      error "Unsupported workspace pattern '$(escape_data "$pattern")' in $source. Only exact paths and paths whose last segment is '*' (such as 'packages/*'), each optionally with a leading '!', are supported."
       return 1
     fi
+  done
+  printf '%s%s\n' "$negated" "$path"
+}
+
+# parse_patterns <source> <patterns>: prints each of <patterns> (one per
+# line, from <source>, already escaped) parsed, one per line.
+parse_patterns() {
+  local source="$1" patterns="$2" pattern
+  while IFS= read -r pattern; do
+    [[ -n "$pattern" ]] || continue
+    parse_pattern "$pattern" "$source" || return 1
   done <<<"$patterns"
+}
+
+# match_pattern <package manager> <root> <path>
+#
+# Prints, NUL-separated, the directories (relative to <root>) with a
+# package.json that <path>, a parsed pattern without "!" and relative to
+# <root>, matches.
+match_pattern() {
+  local package_manager="$1" root="$2" path="$3" child name
+  if [[ "$path" != */\* ]]; then
+    if [[ -f "$root/$path/package.json" ]]; then
+      printf '%s\0' "$path"
+    fi
+    return 0
+  fi
+  # The glob skips names that start with ".".
+  for child in "$root/${path%/\*}"/*/; do
+    child="${child%/}"
+    name="${child##*/}"
+    [[ -d "$child" && "$name" != node_modules ]] || continue
+    if [[ "$package_manager" == pnpm ]]; then
+      [[ ! -L "$child" && "$name" != bower_components ]] || continue
+    fi
+    if [[ -f "$child/package.json" ]]; then
+      printf '%s\0' "${child#"$root"/}"
+    fi
+  done
+}
+
+# excluded <dir> <path>...: succeeds if a parsed pattern <path> (without its
+# "!" and relative to the root) matches the directory <dir>.
+excluded() {
+  local dir="$1" path
+  shift
+  for path in "$@"; do
+    if [[ "$path" == */\* ]]; then
+      if [[ "$dir" == */* && "${dir%/*}" == "${path%/\*}" && "${dir##*/}" != .* ]]; then
+        return 0
+      fi
+    elif [[ "$dir" == "$path" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# workspace_children <package manager> <root> <dir> <parsed patterns>
+#
+# Prints the directories (relative to <root>) with a package.json that the
+# parsed patterns (relative to <root>/<dir>) select, other than <dir>, sorted.
+workspace_children() {
+  local package_manager="$1" root="$2" dir="$3" parsed="$4" path child negated
+  local -a include=() exclude=() children=()
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    negated=false
+    if [[ "$path" == '!'* ]]; then
+      negated=true
+      path="${path#!}"
+    fi
+    # <dir> itself is always a workspace and is never excluded.
+    [[ "$path" != "." ]] || continue
+    [[ "$dir" == "." ]] || path="$dir/$path"
+    if [[ "$negated" == true ]]; then
+      exclude+=("$path")
+    else
+      include+=("$path")
+    fi
+  done <<<"$parsed"
+
+  for path in ${include[@]+"${include[@]}"}; do
+    while IFS= read -r -d '' child; do
+      excluded "$child" ${exclude[@]+"${exclude[@]}"} || children+=("$child")
+    done < <(match_pattern "$package_manager" "$root" "$path")
+  done
 
   if ((${#children[@]} > 0)); then
     check_paths "${children[@]}" || return 1
@@ -143,8 +233,27 @@ yarn_workspace_children() {
   fi
 }
 
+# --- Yarn --------------------------------------------------------------------
+
+# yarn_patterns <root> <dir>: prints the parsed patterns of the "workspaces"
+# field of <root>/<dir>/package.json, one per line.
+yarn_patterns() {
+  local root="$1" dir="$2" source patterns
+  source="$(escape_data "$dir")/package.json"
+  patterns="$(jq -r "
+    .workspaces
+    | if type == \"object\" then (.packages // []) else . end
+    | $PATTERNS_JQ
+  " "$root/$dir/package.json")" || {
+    error "Could not read the workspaces of $source."
+    return 1
+  }
+  parse_patterns "$source" "$patterns"
+}
+
 yarn_mode() {
   local root="$1"
+  yarn_patterns "$root" "." >/dev/null || return 1
   if [[ "$(jq 'has("workspaces")' "$root/package.json")" == "true" ]]; then
     echo monorepo
   else
@@ -159,10 +268,11 @@ yarn_list() {
 }
 
 _yarn_list_from() {
-  local root="$1" dir="$2" children child
+  local root="$1" dir="$2" parsed children child
   local -a new_children=()
   echo "$dir"
-  children="$(yarn_workspace_children "$root" "$dir")" || return 1
+  parsed="$(yarn_patterns "$root" "$dir")" || return 1
+  children="$(workspace_children yarn "$root" "$dir" "$parsed")" || return 1
   while IFS= read -r child; do
     [[ -n "$child" ]] || continue
     if [[ -z "${_visited_workspaces[$child]:-}" ]]; then
@@ -192,22 +302,15 @@ require_yq() {
   fi
 }
 
-# pnpm_check_root <root>: fails if the root has a pnpm-workspace.yml, which
-# pnpm doesn't read.
-pnpm_check_root() {
-  local root="$1"
+# pnpm_patterns <root>: prints the parsed "packages" patterns of
+# <root>/pnpm-workspace.yaml, one per line, or nothing if the file or the
+# list is missing or empty.
+pnpm_patterns() {
+  local root="$1" file="$1/pnpm-workspace.yaml" json patterns
   if [[ -e "$root/pnpm-workspace.yml" ]]; then
     error "pnpm reads pnpm-workspace.yaml, not pnpm-workspace.yml. Rename the file."
     return 1
   fi
-}
-
-# pnpm_patterns <root>: prints the "packages" patterns of
-# <root>/pnpm-workspace.yaml, one per line, or nothing if the file or the list
-# is missing or empty.
-pnpm_patterns() {
-  local root="$1" file="$1/pnpm-workspace.yaml" json
-  pnpm_check_root "$root" || return 1
   if [[ ! -e "$file" && ! -L "$file" ]]; then
     return 0
   fi
@@ -221,186 +324,36 @@ pnpm_patterns() {
     error "Could not read pnpm-workspace.yaml."
     return 1
   }
-  jq -rs '
-    if length > 1 then error("more than one YAML document") else . end
+  patterns="$(jq -rs "
+    if length > 1 then error(\"more than one YAML document\") else . end
     | (if length == 0 then null else .[0] end)
-    | if . == null then [] elif type == "array" then . else error("packages must be a list") end
-    | .[]
-    | if type != "string" then error("package patterns must be strings")
-      elif . == "" then error("package patterns must not be empty")
-      elif test("[[:cntrl:]]") then error("package patterns must not contain control characters")
-      else . end
-  ' <<<"$json" || {
+    | $PATTERNS_JQ
+  " <<<"$json")" || {
     error "Could not read the packages of pnpm-workspace.yaml."
     return 1
   }
-}
-
-# pnpm_pattern_regex <pattern>: prints an ERE that matches "/<path>" for each
-# directory path (relative to the root, "" for the root) that <pattern>
-# matches. Fails on unsupported patterns.
-pnpm_pattern_regex() {
-  local pattern="$1" segment regex="^" char i
-  local -a segments
-  if [[ "$pattern" == /* ]]; then
-    error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: absolute paths are not supported."
-    return 1
-  fi
-  local unsupported='[][?{}()\\!]'
-  if [[ "$pattern" =~ $unsupported ]]; then
-    error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml. Only '*', '**', literal paths and a leading '!' are supported."
-    return 1
-  fi
-  local wildcard=false
-  IFS=/ read -ra segments <<<"$pattern"
-  for segment in "${segments[@]}"; do
-    if [[ -z "$segment" || "$segment" == "." || "$segment" == ".." ]]; then
-      error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: empty, '.' and '..' path segments are not supported."
-      return 1
-    fi
-    # Wildcards skip names that start with ".", so such a name after a
-    # wildcard would never match.
-    if [[ "$segment" == *'*'* ]]; then
-      wildcard=true
-    fi
-    if [[ "$segment" == .* && "$wildcard" == true ]]; then
-      error "Unsupported pattern '$(escape_data "$pattern")' in pnpm-workspace.yaml: names that start with '.' are not supported in or after a wildcard."
-      return 1
-    fi
-    if [[ "$segment" == "**" ]]; then
-      regex+="(/[^/]+)*"
-      continue
-    fi
-    regex+="/"
-    for ((i = 0; i < ${#segment}; i++)); do
-      char="${segment:i:1}"
-      case "$char" in
-        '*')
-          [[ "$regex" == *'[^/]*' ]] || regex+='[^/]*'
-          ;;
-        '.' | '^' | '$' | '+' | '|')
-          regex+="\\$char"
-          ;;
-        *)
-          regex+="$char"
-          ;;
-      esac
-    done
-  done
-  printf '%s$\n' "$regex"
-}
-
-# pnpm_candidates <root> <pattern>: prints, NUL-separated, the directories
-# (relative to <root>, without "./") that <pattern> could match: its literal
-# leading directory and the directories under it, down to the depth the
-# pattern allows. Skips node_modules, bower_components (as pnpm does), names
-# that start with "." and symbolic links.
-pnpm_candidates() {
-  local root="$1" pattern="$2" prefix="" segment rest=0 globstar=false path start
-  local -a segments depth=()
-  IFS=/ read -ra segments <<<"$pattern"
-  for segment in "${segments[@]}"; do
-    if ((rest == 0)) && [[ "$segment" != *'*'* ]]; then
-      prefix+="${prefix:+/}$segment"
-    else
-      rest=$((rest + 1))
-      [[ "$segment" != "**" ]] || globstar=true
-    fi
-  done
-  start="$root${prefix:+/$prefix}"
-  [[ -d "$start" ]] || return 0
-  printf '%s\0' "${prefix:-.}"
-  ((rest > 0)) || return 0
-  [[ "$globstar" == true ]] || depth=(-maxdepth "$rest")
-  while IFS= read -r -d '' path; do
-    path="${path#"$root"/}"
-    printf '%s\0' "$path"
-  done < <(find "$start" -mindepth 1 ${depth[@]+"${depth[@]}"} \( -name node_modules -o -name bower_components -o -name '.*' \) -prune -o -type d -print0)
-}
-
-# pnpm_normalize <pattern>: prints <pattern> without leading "./" and
-# trailing "/" ("" for the root).
-pnpm_normalize() {
-  local pattern="$1"
-  while [[ "$pattern" == ./* ]]; do
-    pattern="${pattern#./}"
-  done
-  while [[ "$pattern" == */ ]]; do
-    pattern="${pattern%/}"
-  done
-  [[ "$pattern" != "." ]] || pattern=""
-  printf '%s' "$pattern"
+  parse_patterns "pnpm-workspace.yaml" "$patterns"
 }
 
 # A monorepo if a pattern, other than "!" ones, names something other than
 # the root.
 pnpm_mode() {
-  local root="$1" patterns pattern
-  patterns="$(pnpm_patterns "$root")" || return 1
-  while IFS= read -r pattern; do
-    [[ "$pattern" != '!'* ]] || continue
-    if [[ -n "$(pnpm_normalize "$pattern")" ]]; then
+  local root="$1" parsed path
+  parsed="$(pnpm_patterns "$root")" || return 1
+  while IFS= read -r path; do
+    if [[ -n "$path" && "$path" != '!'* && "$path" != "." ]]; then
       echo monorepo
       return 0
     fi
-  done <<<"$patterns"
+  done <<<"$parsed"
   echo single
 }
 
 pnpm_list() {
-  local root="$1" patterns pattern regex path
-  local -a include=() exclude=()
-  local -A matched=()
-  patterns="$(pnpm_patterns "$root")" || return 1
-
+  local root="$1" parsed
+  parsed="$(pnpm_patterns "$root")" || return 1
   echo "."
-  [[ -n "$patterns" ]] || return 0
-
-  while IFS= read -r pattern; do
-    local negated=false
-    if [[ "$pattern" == '!'* ]]; then
-      negated=true
-      pattern="${pattern#!}"
-    fi
-    pattern="$(pnpm_normalize "$pattern")"
-    if [[ -z "$pattern" ]]; then
-      # The root is always a workspace and is never excluded.
-      continue
-    fi
-    regex="$(pnpm_pattern_regex "$pattern")" || return 1
-    if [[ "$negated" == true ]]; then
-      exclude+=("$regex")
-    else
-      include+=("$pattern" "$regex")
-    fi
-  done <<<"$patterns"
-
-  local i
-  for ((i = 0; i < ${#include[@]}; i += 2)); do
-    pattern="${include[i]}"
-    regex="${include[i + 1]}"
-    while IFS= read -r -d '' path; do
-      [[ "$path" != "." ]] || continue
-      [[ "/$path" =~ $regex ]] || continue
-      [[ -f "$root/$path/package.json" ]] || continue
-      matched[$path]=1
-    done < <(pnpm_candidates "$root" "$pattern")
-  done
-
-  local -a paths=()
-  for path in ${matched[@]+"${!matched[@]}"}; do
-    for regex in ${exclude[@]+"${exclude[@]}"}; do
-      if [[ "/$path" =~ $regex ]]; then
-        continue 2
-      fi
-    done
-    paths+=("$path")
-  done
-
-  if ((${#paths[@]} > 0)); then
-    check_paths "${paths[@]}" || return 1
-    printf '%s\n' "${paths[@]}" | LC_ALL=C sort
-  fi
+  workspace_children pnpm "$root" "." "$parsed"
 }
 
 # --- Main --------------------------------------------------------------------
