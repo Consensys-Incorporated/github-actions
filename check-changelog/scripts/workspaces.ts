@@ -170,16 +170,18 @@ function parsePattern(pattern: string): ParsedPattern {
   const segments = dir.split('/');
   const wildcard = segments.at(-1) === '*';
   const literals = wildcard ? segments.slice(0, -1) : segments;
-  const isSupported = literals.every(
-    (segment) =>
-      segment !== '' && segment !== '.' && segment !== '..' && !GLOB_CHARACTERS.test(segment),
-  );
+  const isSupported =
+    literals.length > 0 &&
+    literals.every(
+      (segment) =>
+        segment !== '' && segment !== '.' && segment !== '..' && !GLOB_CHARACTERS.test(segment),
+    );
   if (!isSupported) {
     throw new Error(
-      `Unsupported workspace pattern ${JSON.stringify(pattern)}. A pattern must be a directory path, such as packages/foo, or a directory path followed by /*, such as packages/*, optionally with a leading !. Other glob syntax, such as ** or a * anywhere else, is not supported.`,
+      `Unsupported workspace pattern ${JSON.stringify(pattern)}. A pattern must be a directory path, such as packages/foo, or a directory path followed by /*, such as packages/*, optionally with a leading !. Other glob syntax, such as ** or a * anywhere else (a bare * included), is not supported.`,
     );
   }
-  return { exclude, dir: literals.length > 0 ? literals.join('/') : '.', wildcard };
+  return { exclude, dir: literals.join('/'), wildcard };
 }
 
 /**
@@ -199,8 +201,9 @@ export function namesOnlyRoot(patterns: string[]): boolean {
  * Builds a matcher for workspace package directories. A directory matches if
  * any pattern without a leading `!` matches it and no pattern with one does,
  * wherever the `!` pattern is in the list. A pattern without a wildcard
- * matches only that directory, and `<parent>/*` the directories directly under
- * `<parent>` whose names don't start with `.`, as in pnpm and Yarn.
+ * matches only that directory. `<parent>/*` matches the directories directly
+ * under `<parent>` whose names don't start with `.`, and `!<parent>/*`
+ * excludes all of them, dot-named ones included.
  *
  * @param patterns - The workspace patterns. Throws if one is not supported
  * (see parsePattern).
@@ -216,7 +219,9 @@ export function createWorkspaceMatcher(patterns: string[]): (dir: string) => boo
     return parsed.some(
       (pattern) =>
         pattern.exclude === exclude &&
-        (pattern.wildcard ? pattern.dir === parent && !name.startsWith('.') : pattern.dir === dir),
+        (pattern.wildcard
+          ? pattern.dir === parent && (exclude || !name.startsWith('.'))
+          : pattern.dir === dir),
     );
   };
   return (dir) => matchesAny(dir, false) && !matchesAny(dir, true);

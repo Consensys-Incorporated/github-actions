@@ -221,17 +221,16 @@ describe('createWorkspaceMatcher', () => {
     assert.equal(matches('packages/a'), false);
   });
 
-  it('matches a top-level * against the directories at the root', () => {
-    const matches = createWorkspaceMatcher(['*']);
-    assert.equal(matches('a'), true);
-    assert.equal(matches('a/b'), false);
-    assert.equal(matches('.'), false);
-  });
-
   it("doesn't match names that start with . with *", () => {
     const matches = createWorkspaceMatcher(['packages/*', '.config/tool']);
     assert.equal(matches('packages/.hidden'), false);
     assert.equal(matches('.config/tool'), true);
+  });
+
+  it('excludes names that start with . with !<dir>/*', () => {
+    const matches = createWorkspaceMatcher(['packages/.hidden', 'tools/.x', '!packages/*']);
+    assert.equal(matches('packages/.hidden'), false);
+    assert.equal(matches('tools/.x'), true);
   });
 
   it('matches an exact path only', () => {
@@ -286,6 +285,10 @@ describe('createWorkspaceMatcher', () => {
   it('rejects other glob syntax, naming the pattern', () => {
     for (const pattern of [
       '**',
+      '*',
+      '!*',
+      './*',
+      '*/',
       'packages/**',
       '!packages/**',
       'packages/*/**',
