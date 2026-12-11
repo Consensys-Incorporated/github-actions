@@ -74,21 +74,55 @@ test_detect_package_manager() {
 yarn yarn.lock|{"packageManager":"yarn@4.19.0"}
 pnpm pnpm-lock.yaml|{"packageManager":"pnpm@12.26.0"}
 pnpm pnpm-lock.yaml|{"packageManager":"pnpm@12.26.0+sha512.abc"}
-yarn yarn.lock|{}
-yarn yarn.lock|{"packageManager":""}
+yarn yarn.lock|{"packageManager":"yarn@4.0.0-rc.42"}
+yarn yarn.lock|{"packageManager":"yarn@4.0.0-rc.42+sha224.0a1b"}
 EOF
-  expect "detect-package-manager.sh: no argument" "yarn yarn.lock" "$("$SCRIPTS/detect-package-manager.sh")"
-  expect "detect-package-manager.sh: missing file" "yarn yarn.lock" "$("$SCRIPTS/detect-package-manager.sh" /nonexistent)"
 
-  echo '{"packageManager":"npm@11.0.0"}' >"$file"
-  local out
-  if out="$("$SCRIPTS/detect-package-manager.sh" "$file" 2>"$WORK/stderr")"; then
-    fail "detect-package-manager.sh: npm fails"
-  elif [[ -z "$out" ]] && grep -qF "::error::Unsupported packageManager 'npm'" "$WORK/stderr"; then
-    pass "detect-package-manager.sh: npm fails, with the error on stderr"
-  else
-    fail "detect-package-manager.sh: npm fails, with the error on stderr" "stdout: $out" "stderr: $(cat "$WORK/stderr")"
-  fi
+  # detect_fails <name> <expected stderr> [<argument>...]: the script must
+  # fail, with nothing on stdout and the error on stderr.
+  detect_fails() {
+    local test_name="$1" pattern="$2" out
+    shift 2
+    if out="$("$SCRIPTS/detect-package-manager.sh" "$@" 2>"$WORK/stderr")"; then
+      fail "detect-package-manager.sh: $test_name" "expected a failure, got: $out"
+    elif [[ -z "$out" ]] && grep -qF -- "$pattern" "$WORK/stderr"; then
+      pass "detect-package-manager.sh: $test_name"
+    else
+      fail "detect-package-manager.sh: $test_name" "stdout: $out" "stderr: $(cat "$WORK/stderr")"
+    fi
+  }
+
+  # detect_fails_json <name> <expected stderr> <package.json contents>
+  detect_fails_json() {
+    printf '%s' "$3" >"$file"
+    detect_fails "$1" "$2" "$file"
+  }
+
+  detect_fails "no argument" "::error::No package.json to read the package manager from."
+  detect_fails "missing file" "::error::No package.json" /nonexistent
+  detect_fails_json "empty file" "::error::No package.json" ""
+  detect_fails_json "not JSON" "::error::package.json can't be read or is not a JSON object." "not json"
+  detect_fails_json "not an object" "::error::package.json can't be read or is not a JSON object." "[]"
+
+  local missing="::error::The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as \"packageManager\": \"pnpm@<version>\""
+  detect_fails_json "field missing" "$missing" '{}'
+  detect_fails_json "field empty" "$missing" '{"packageManager":""}'
+  detect_fails_json "field null" "$missing" '{"packageManager":null}'
+  detect_fails_json "field a number" "$missing" '{"packageManager":42}'
+  detect_fails_json "field an object" "$missing" '{"packageManager":{"name":"pnpm"}}'
+
+  for json in '"pnpm"' '"pnpm@"' '"pnpm@12"' '"pnpm@12.26"' '"pnpm@^12.26.0"' '"pnpm@latest"' \
+    '"pnpm@12.26.0 "' '"pnpm@12.26.0\n"' '"pnpm@12.26.0+"' '"pnpm@https://example.com/pnpm.tgz"' \
+    '"pnpm@012.26.0"' '"pnpm@12.026.0"' '"pnpm@12.26.0-"' '"pnpm@12.26.0-.."' '"pnpm@12.26.0-rc..1"' \
+    '"pnpm@12.26.0\u0000"' '"pnpm@12.26.0\n\n"' '" pnpm@12.26.0"' '"\npnpm@12.26.0"'; do
+    detect_fails_json "pnpm with an invalid version: $json" \
+      "::error::The packageManager field in package.json must be pnpm@<version>, with an exact version" \
+      "{\"packageManager\":$json}"
+  done
+  detect_fails_json "bare yarn" 'Set it to, for example, "packageManager": "yarn@<version>".' \
+    '{"packageManager":"yarn"}'
+  detect_fails_json "npm" "::error::Unsupported packageManager 'npm' in package.json. Supported: yarn, pnpm." \
+    '{"packageManager":"npm@11.0.0"}'
 
   # The name comes from the repository: the error keeps only [A-Za-z0-9._-] of
   # it, so a newline in it can't start a workflow command.
@@ -106,7 +140,9 @@ EOF
 
 # yarn_root <dir> <workspaces JSON>
 yarn_root() {
-  jq -n --argjson workspaces "$2" '{name: "root", version: "1.0.0", private: true, workspaces: $workspaces}' >"$1/package.json"
+  jq -n --argjson workspaces "$2" \
+    '{name: "root", version: "1.0.0", private: true, packageManager: "yarn@4.19.0", workspaces: $workspaces}' \
+    >"$1/package.json"
 }
 
 test_yarn() {
@@ -138,14 +174,14 @@ test_yarn() {
     expect_failure "yarn: rejects $pattern" "Unsupported workspace pattern" list yarn "$dir"
   done
 
-  jq -n '{name: "root", version: "1.0.0"}' >"$dir/package.json"
+  jq -n '{name: "root", version: "1.0.0", packageManager: "yarn@4.19.0"}' >"$dir/package.json"
   expect "yarn: no workspaces field is a single package" "single" "$(workspaces mode yarn "$dir")"
   expect "yarn: a single package lists the root" "." "$(workspaces list yarn "$dir")"
 
-  # A pnpm-workspace.yaml means the project is pnpm's, without packageManager.
+  # packageManager names Yarn, which ignores pnpm-workspace.yaml.
   printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
-  expect_failure "yarn: a pnpm-workspace.yaml fails" "doesn't name pnpm in packageManager" mode yarn "$dir"
-  expect_failure "yarn: a pnpm-workspace.yaml fails (list)" "doesn't name pnpm in packageManager" list yarn "$dir"
+  expect "yarn: a pnpm-workspace.yaml is ignored" "single" "$(workspaces mode yarn "$dir")"
+  expect "yarn: a pnpm-workspace.yaml is ignored (list)" "." "$(workspaces list yarn "$dir")"
   rm "$dir/pnpm-workspace.yaml"
 }
 

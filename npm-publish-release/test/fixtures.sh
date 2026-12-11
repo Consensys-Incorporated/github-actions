@@ -159,7 +159,7 @@ pkg() {
 root_manifest() {
   local version="$1" workspaces="${2:-[\"packages/*\"]}"
   jq -n --arg version "$version" --argjson workspaces "$workspaces" '{
-    name: "root", version: $version, private: true,
+    name: "root", version: $version, private: true, packageManager: "yarn@4.19.0",
     repository: {type: "git", url: "https://github.com/octo/repo.git"},
     workspaces: $workspaces
   }' >package.json
@@ -755,7 +755,7 @@ test_uncommitted() {
   mkdir -p "$dir"
   (
     cd "$dir"
-    jq -n '{name: "@octo/single", version: "1.2.0", repository: {url: "https://github.com/octo/repo"}}' >package.json
+    jq -n '{name: "@octo/single", version: "1.2.0", packageManager: "yarn@4.19.0", repository: {url: "https://github.com/octo/repo"}}' >package.json
     changelog CHANGELOG.md 1.1.0 '- Old thing'
     commit_all
     changelog CHANGELOG.md 1.2.0 '- Not in HEAD' 1.1.0 '- Old thing'
@@ -946,7 +946,7 @@ test_polyrepo() {
   mkdir -p "$dir"
   (
     cd "$dir"
-    jq -n '{name: "@octo/single", version: "1.2.0", repository: {url: "https://github.com/octo/repo"}}' >package.json
+    jq -n '{name: "@octo/single", version: "1.2.0", packageManager: "yarn@4.19.0", repository: {url: "https://github.com/octo/repo"}}' >package.json
     changelog CHANGELOG.md 1.2.0 '- New thing ([#5](https://github.com/octo/repo/pull/5))' 1.1.0 '- Old thing'
     commit_all
   )
@@ -1039,10 +1039,34 @@ test_pnpm_errors() {
   run_prepare "$dir" "$dir.existing-tags"
   expect_prepare_failure "pnpm monorepo without release.config.json fails" "release.config.json not found"
 
+  # packageManager is required, as <name>@<exact version>.
+  local missing="::error::The packageManager field in package.json is missing, empty or not a string."
   dir="$WORK/pnpm-no-package-manager"
   (pnpm_monorepo_fixture "$dir" && jq 'del(.packageManager)' package.json >p && mv p package.json && commit_changes)
   run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "pnpm-workspace.yaml without packageManager fails" "doesn't name pnpm in packageManager"
+  expect_prepare_failure "pnpm-workspace.yaml without packageManager fails" "$missing"
+
+  dir="$WORK/yarn-no-package-manager"
+  (monorepo_fixture "$dir" && jq 'del(.packageManager)' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "Yarn monorepo without packageManager fails" "$missing"
+
+  dir="$WORK/package-manager-not-a-string"
+  (monorepo_fixture "$dir" && jq '.packageManager = 4' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "packageManager that isn't a string fails" "$missing"
+
+  dir="$WORK/pnpm-bare-package-manager"
+  (pnpm_monorepo_fixture "$dir" && jq '.packageManager = "pnpm"' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "packageManager without a version fails" \
+    '::error::The packageManager field in package.json must be pnpm@<version>'
+
+  dir="$WORK/yarn-invalid-package-manager-version"
+  (monorepo_fixture "$dir" && jq '.packageManager = "yarn@4"' package.json >p && mv p package.json && commit_changes)
+  run_prepare "$dir" "$dir.existing-tags"
+  expect_prepare_failure "packageManager without an exact version fails" \
+    '::error::The packageManager field in package.json must be yarn@<version>'
 
   dir="$WORK/npm-package-manager"
   (monorepo_fixture "$dir" && jq '. + {packageManager: "npm@11.0.0"}' package.json >p && mv p package.json && commit_changes)
