@@ -31,6 +31,11 @@ pull request's content.
 
 When migrating from an earlier version, drop `head-ref` and `repo` from existing calls.
 
+**Breaking change:** the root `package.json` must have a `packageManager` field, such as
+`"packageManager": "yarn@4.19.0"` or `"packageManager": "pnpm@12.26.0"`. Earlier versions read a
+repository without one as Yarn; now the check fails there. See
+[What is checked](#what-is-checked).
+
 ## Inputs
 
 All inputs are optional and default to values from the `pull_request` event.
@@ -51,10 +56,13 @@ number) into `target-repo/` with full history, and compared with the merge base 
 `origin/<base-branch>`. GitHub mirrors every pull request's head into the base repository under
 that ref, so this works for pull requests from forks too.
 
-The package manager comes from the `packageManager` field of the root `package.json`, as in
-[`node-checkout-and-setup`](../node-checkout-and-setup): `pnpm@…` is pnpm, and `yarn@…`, no
-field, or a value that isn't a string is Yarn. Any other package manager, such as `npm@…`, fails
-the check. The workspace patterns come from:
+The package manager comes from the `packageManager` field of the root `package.json`, which is
+required: `pnpm@<version>` is pnpm and `yarn@<version>` is Yarn. The value must have the format
+Corepack requires, `<name>@<version>` with an exact version (`X.Y.Z`, optionally `-<prerelease>`),
+optionally followed by `+<hash>`, such as `pnpm@12.26.0` or `yarn@4.19.0+sha512.…`. The check fails
+if the field is missing or isn't a string, if it has no exact version (a bare `pnpm`, `pnpm@12` or
+a range), or if it names any other package manager, such as `npm@…`. The workspace patterns come
+from:
 
 - **pnpm:** the `packages` list in `pnpm-workspace.yaml`. A missing file, a file with no
   `packages` key (only settings or a catalog), or `packages: []` means a single package. The check
