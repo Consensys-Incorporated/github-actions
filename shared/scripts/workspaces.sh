@@ -55,13 +55,13 @@
 # Either way, a workspace is a directory with a package.json. Patterns must
 # be non-empty strings without control characters, and workspace paths must
 # not contain control characters.
+#
+# Needs bash 5 or later and jq 1.7 or later (see require-tools.sh).
 
 set -euo pipefail
 
-if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2))); then
-  echo "::error::workspaces.sh needs bash 4.2 or later; this is bash $BASH_VERSION." >&2
-  exit 1
-fi
+# shellcheck source=SCRIPTDIR/require-tools.sh
+source "$(dirname "${BASH_SOURCE[0]}")/require-tools.sh" workspaces.sh
 
 # escape_data <value>: prints <value> with %, CR and LF percent-encoded, so
 # repository text stays on one line in a workflow command.
@@ -102,7 +102,7 @@ readonly PATTERNS_JQ='
     | if type != "string" then error("patterns must be strings")
       elif . == "" then error("patterns must not be empty")
       elif test("[[:cntrl:]]") then error("patterns must not contain control characters")
-      else . end
+      end
   end'
 
 # parse_pattern <pattern> <source>
@@ -221,9 +221,9 @@ workspace_children() {
     fi
   done <<<"$parsed"
 
-  for path in ${include[@]+"${include[@]}"}; do
+  for path in "${include[@]}"; do
     while IFS= read -r -d '' child; do
-      excluded "$child" ${exclude[@]+"${exclude[@]}"} || children+=("$child")
+      excluded "$child" "${exclude[@]}" || children+=("$child")
     done < <(match_pattern "$package_manager" "$root" "$path")
   done
 
@@ -276,7 +276,7 @@ _yarn_list_from() {
       new_children+=("$child")
     fi
   done <<<"$children"
-  for child in ${new_children[@]+"${new_children[@]}"}; do
+  for child in "${new_children[@]}"; do
     _yarn_list_from "$root" "$child" || return 1
   done
 }
@@ -321,7 +321,7 @@ pnpm_patterns() {
     return 1
   }
   patterns="$(jq -rs "
-    if length > 1 then error(\"more than one YAML document\") else . end
+    if length > 1 then error(\"more than one YAML document\") end
     | (if length == 0 then null else .[0] end)
     | $PATTERNS_JQ
   " <<<"$json")" || {
