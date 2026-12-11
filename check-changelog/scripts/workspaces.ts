@@ -137,7 +137,9 @@ const GLOB_CHARACTERS = /[*?[\]{}()!\\]/u;
  * @returns The directory, or `.` for the root (also for an empty pattern).
  */
 function normalizeDir(pattern: string): string {
-  const dir = pattern.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
+  // Trailing slashes go only after another character, so `/` stays and is
+  // rejected as a path from the filesystem root, not taken as the root.
+  const dir = pattern.replace(/^(?:\.\/)+/u, '').replace(/(?<=[^/])\/+$/u, '');
   return dir === '' ? '.' : dir;
 }
 

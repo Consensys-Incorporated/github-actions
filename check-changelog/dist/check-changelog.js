@@ -10402,7 +10402,7 @@ function getPnpmWorkspacePatterns(content) {
 }
 var GLOB_CHARACTERS = /[*?[\]{}()!\\]/u;
 function normalizeDir(pattern) {
-  const dir = pattern.replace(/^(?:\.\/)+/u, "").replace(/\/+$/u, "");
+  const dir = pattern.replace(/^(?:\.\/)+/u, "").replace(/(?<=[^/])\/+$/u, "");
   return dir === "" ? "." : dir;
 }
 function parsePattern(pattern) {
