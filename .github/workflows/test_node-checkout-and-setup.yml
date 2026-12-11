@@ -12,18 +12,20 @@ permissions:
   contents: read
 
 env:
-  # A Yarn workspace at the root of a branch, for the tests that let the action
-  # download metadata and check out the repository itself. The tests read it as
-  # it is and never compare it with node-checkout-and-setup/test-fixture, so a
-  # pull request can change the fixture. The publish-fixture job updates the
-  # branch from main, before the jobs that use it.
+  # A Yarn workspace and a pnpm workspace, each at the root of a branch, for
+  # the tests that let the action download metadata and check out the
+  # repository itself. The tests read them as they are and never compare them
+  # with node-checkout-and-setup/test-fixture and test-fixture-pnpm, so a pull
+  # request can change the fixtures. The publish-fixture job updates the
+  # branches from main, before the jobs that use them.
   FIXTURE_BRANCH: test-fixtures/node-checkout-and-setup
+  PNPM_FIXTURE_BRANCH: test-fixtures/node-checkout-and-setup-pnpm
 
 jobs:
   # ---------------------------------------------------------------------------
   # Fixture branch
   # ---------------------------------------------------------------------------
-  # Publishes node-checkout-and-setup/test-fixture as the fixture branch. Runs
+  # Publishes the fixtures as the fixture branches. Runs
   # only on main (on push, or by hand to republish): pull requests use the
   # branch as main left it. publish-fixture.sh publishes only from main's
   # latest commit, so a re-run of an older run doesn't restore an older
@@ -31,7 +33,7 @@ jobs:
   # skipped. A newer run waiting for the concurrency group cancels an older
   # one that is still waiting; the newer run publishes the newer fixture.
   publish-fixture:
-    name: Publish the fixture branch
+    name: Publish the fixture branches
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -45,7 +47,7 @@ jobs:
           # publish-fixture.sh pushes with the job token. No step runs code
           # from outside this repository.
           persist-credentials: true
-      - name: Publish the fixture branch
+      - name: Publish the fixture branches
         env:
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
@@ -109,7 +111,9 @@ jobs:
           tmp="$(mktemp -d)"
 
           PACKAGE_JSON_FILE="$FIXTURE/package.json" check $'.yarn/install-state.gz\nnode_modules\npackages/*/node_modules'
-          PACKAGE_JSON_FILE="" check $'.yarn/install-state.gz\n**/node_modules'
+          # Without package.json, neither the package manager nor its
+          # workspace patterns are known: every top-level node_modules.
+          PACKAGE_JSON_FILE="" check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
 
           echo '{"workspaces":{"packages":["a/*","b","a/*"]}}' > "$tmp/object.json"
           PACKAGE_JSON_FILE="$tmp/object.json" check $'.yarn/install-state.gz\nnode_modules\na/*/node_modules\nb/node_modules'
@@ -127,7 +131,7 @@ jobs:
           # No pnpm-workspace.yaml: a single package.
           PNPM_WORKSPACE_MISSING=true check 'node_modules'
           # Not known (failed download): every top-level node_modules.
-          check $'**/node_modules\n!**/node_modules/**/node_modules'
+          check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
 
       - name: detect-package-manager.sh
         run: |
@@ -149,12 +153,30 @@ jobs:
           [[ "$(node-checkout-and-setup/scripts/detect-package-manager.sh)" == 'yarn yarn.lock' ]]
           [[ "$(node-checkout-and-setup/scripts/detect-package-manager.sh /nonexistent)" == 'yarn yarn.lock' ]]
 
-          file="$(mktemp)"
-          echo '{"packageManager":"npm@11.0.0"}' > "$file"
-          if node-checkout-and-setup/scripts/detect-package-manager.sh "$file"; then
-            echo "::error::Expected failure for npm"
-            exit 1
-          fi
+          # Any other package manager fails, with the error on stderr: the
+          # callers capture stdout. The name comes from the repository, so the
+          # error keeps only [A-Za-z0-9._-] of it, and a newline can't start a
+          # workflow command.
+          fails() {
+            local expected="$1" json="$2" file stderr
+            file="$(mktemp)"
+            printf '%s' "$json" > "$file"
+            stderr="$(mktemp)"
+            if node-checkout-and-setup/scripts/detect-package-manager.sh "$file" >/dev/null 2>"$stderr"; then
+              echo "::error::Expected failure for $json"
+              exit 1
+            fi
+            if [[ "$(cat "$stderr")" != "$expected" ]]; then
+              # Not printed as it is: it may hold the workflow command.
+              echo "::error::Unexpected stderr for $json:"
+              od -c "$stderr"
+              exit 1
+            fi
+          }
+          fails "::error::Unsupported packageManager 'npm' in package.json. Supported: yarn, pnpm." \
+            '{"packageManager":"npm@11.0.0"}'
+          fails "::error::Unsupported packageManager 'xadd-masksecret' in package.json. Supported: yarn, pnpm." \
+            '{"packageManager":"x\n::add-mask::secret@1"}'
 
       - name: download-metadata.sh downloads from public and private sources
         env:
@@ -285,6 +307,73 @@ jobs:
             "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh"
           grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
           grep -qx "package-json-path=" "$GITHUB_OUTPUT"
+          grep -qx "package-manager=" "$GITHUB_OUTPUT"
+
+      # The package manager matters only to a low-risk job that installs. A
+      # skip-install or high-risk job must not fail on one the action can't
+      # install with; a low-risk job that installs fails, with the error.
+      - name: download-metadata.sh reads packageManager only for a low-risk install
+        env:
+          ACTION_PATH: ${{ github.workspace }}/node-checkout-and-setup
+          OWNER_AND_REPO: ${{ github.repository }}
+        run: |
+          run() {
+            local dir
+            dir="$(mktemp -d)"
+            cd "$dir"
+            git init -q
+            echo '{"packageManager":"npm@11.0.0"}' > package.json
+            export GITHUB_OUTPUT="$dir.out"
+            env "$@" CACHE_NODE_MODULES=true INPUT_NODE_VERSION=24.x COMMIT_HASH=does-not-exist \
+              REPO_VISIBILITY=public METADATA_DIR="$dir.meta" "$ACTION_PATH/scripts/download-metadata.sh"
+          }
+          run IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=true
+          grep -qx "package-manager=" "$GITHUB_OUTPUT"
+          run IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=false
+          grep -qx "package-manager=" "$GITHUB_OUTPUT"
+          if run IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false 2>"$RUNNER_TEMP/stderr"; then
+            echo "::error::Expected failure for npm in a low-risk install"
+            exit 1
+          fi
+          grep -q "Unsupported packageManager 'npm'" "$RUNNER_TEMP/stderr"
+
+      # The files in the pnpm cache key (pnpm-lock.yaml and
+      # pnpm-workspace.yaml) go into the workspace, where hashFiles can see
+      # them; package.json goes into the metadata directory.
+      - name: download-metadata.sh downloads a pnpm project's files
+        env:
+          ACTION_PATH: ${{ github.workspace }}/node-checkout-and-setup
+          GH_TOKEN: ${{ github.token }}
+          OWNER_AND_REPO: ${{ github.repository }}
+          FIXTURE: ${{ runner.temp }}/pnpm-fixture-branch
+        run: |
+          # As in the Yarn test above: the branch's own files, by commit.
+          git fetch --depth 1 origin "$PNPM_FIXTURE_BRANCH"
+          fixture_commit="$(git rev-parse FETCH_HEAD)"
+          mkdir "$FIXTURE"
+          git archive "$fixture_commit" -- .nvmrc package.json pnpm-lock.yaml pnpm-workspace.yaml | tar -x -C "$FIXTURE"
+
+          for visibility in public private; do
+            echo "::group::$visibility"
+            dir="$(mktemp -d)"
+            cd "$dir"
+            export GITHUB_OUTPUT="$dir.out"
+            IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION='' \
+              COMMIT_HASH="$fixture_commit" REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
+              "$ACTION_PATH/scripts/download-metadata.sh"
+            cat "$GITHUB_OUTPUT"
+            grep -qx "nvmrc-path=$dir.meta/.nvmrc" "$GITHUB_OUTPUT"
+            grep -qx "package-json-path=$dir.meta/package.json" "$GITHUB_OUTPUT"
+            grep -qx "package-manager=pnpm" "$GITHUB_OUTPUT"
+            grep -qx "lockfile=pnpm-lock.yaml" "$GITHUB_OUTPUT"
+            grep -qx "lockfile-available=true" "$GITHUB_OUTPUT"
+            grep -qx "pnpm-workspace-path=pnpm-workspace.yaml" "$GITHUB_OUTPUT"
+            grep -qx "pnpm-workspace-missing=false" "$GITHUB_OUTPUT"
+            cmp "$dir.meta/package.json" "$FIXTURE/package.json"
+            cmp pnpm-lock.yaml "$FIXTURE/pnpm-lock.yaml"
+            cmp pnpm-workspace.yaml "$FIXTURE/pnpm-workspace.yaml"
+            echo "::endgroup::"
+          done
 
       # A pnpm project without pnpm-workspace.yaml has only the root
       # node_modules to cache; a failed download must not be read as that.
@@ -310,7 +399,7 @@ jobs:
             grep -qx "lockfile=pnpm-lock.yaml" "$GITHUB_OUTPUT"
             grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
             grep -qx "pnpm-workspace-path=" "$GITHUB_OUTPUT"
-            [[ ! -e pnpm-lock.yaml && -z "$(ls -A "$dir.meta")" ]]
+            [[ ! -e pnpm-lock.yaml && ! -e pnpm-workspace.yaml && -z "$(ls -A "$dir.meta")" ]]
           }
           for visibility in public private; do
             echo "::group::$visibility"
@@ -812,14 +901,25 @@ jobs:
             exit 1
           fi
 
-  # The action downloads yarn.lock into the workspace root and relies on
-  # actions/checkout overwriting it. This runs the same two steps the action
-  # does against the fixture branch and checks that the tree is clean after.
-  checkout-over-downloaded-yarn-lock:
-    name: Checkout over a downloaded yarn.lock leaves a clean tree
+  # The action downloads the files in the cache key (the lockfile, and
+  # pnpm-workspace.yaml for pnpm) into the workspace root and relies on
+  # actions/checkout overwriting them. This runs the same two steps the action
+  # does against a fixture branch and checks that the tree is clean after.
+  checkout-over-downloaded-lockfile:
+    name: Checkout over a downloaded lockfile leaves a clean tree (${{ matrix.package-manager }})
     needs: publish-fixture
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package-manager: yarn
+            branch: test-fixtures/node-checkout-and-setup
+            files: yarn.lock
+          - package-manager: pnpm
+            branch: test-fixtures/node-checkout-and-setup-pnpm
+            files: pnpm-lock.yaml pnpm-workspace.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -833,18 +933,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OWNER_AND_REPO: ${{ github.repository }}
           REPO_VISIBILITY: ${{ github.event.repository.visibility }}
+          BRANCH: ${{ matrix.branch }}
+          FILES: ${{ matrix.files }}
         run: |
           export GITHUB_OUTPUT="$RUNNER_TEMP/download.out"
           IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION='' \
-            COMMIT_HASH="$FIXTURE_BRANCH" METADATA_DIR="$RUNNER_TEMP/metadata" \
+            COMMIT_HASH="$BRANCH" METADATA_DIR="$RUNNER_TEMP/metadata" \
             "$RUNNER_TEMP/actions-repo/node-checkout-and-setup/scripts/download-metadata.sh"
           grep -qx "lockfile-available=true" "$GITHUB_OUTPUT"
-          test -s yarn.lock
+          for file in $FILES; do
+            test -s "$file"
+          done
       # Same inputs as the action's checkout step.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
-          ref: ${{ env.FIXTURE_BRANCH }}
+          ref: ${{ matrix.branch }}
           persist-credentials: false
       - name: Assert clean tree
         run: |
@@ -867,9 +971,12 @@ jobs:
       matrix:
         include:
           - file: yarn.lock
+            branch: test-fixtures/node-checkout-and-setup
           - file: package.json
+            branch: test-fixtures/node-checkout-and-setup
           - file: pnpm-lock.yaml
             package-manager: pnpm
+            branch: test-fixtures/node-checkout-and-setup-pnpm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -892,7 +999,7 @@ jobs:
           cache-node-modules: true
           node-version: 24.x
           # A ref whose root has the file, which must not be downloaded.
-          ref: ${{ env.FIXTURE_BRANCH }}
+          ref: ${{ matrix.branch }}
       - name: Assert failure before Node.js setup, with no ${{ matrix.file }}
         env:
           FILE: ${{ matrix.file }}
@@ -908,10 +1015,15 @@ jobs:
           test ! -e node_modules
 
   # Any packageManager other than Yarn or pnpm fails before Node.js is set up,
-  # rather than installing with Yarn.
+  # rather than installing with Yarn. With skip-install, the action never reads
+  # it, and sets up Node.js as for any other project.
   unsupported-package-manager:
-    name: Unsupported packageManager fails
+    name: Unsupported packageManager (skip-install ${{ matrix.skip-install }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        skip-install: ['false', 'true']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -930,12 +1042,22 @@ jobs:
         with:
           is-high-risk-environment: false
           node-version: 24.x
+          skip-install: ${{ matrix.skip-install }}
       - name: Assert failure before Node.js setup
+        if: ${{ matrix.skip-install == 'false' }}
         env:
           OUTCOME: ${{ steps.action.outcome }}
           NODE_VERSION: ${{ steps.action.outputs.node-version }}
         run: |
           [[ "$OUTCOME" == "failure" && -z "$NODE_VERSION" ]]
+          test ! -e node_modules
+      - name: Assert Node.js set up and nothing installed
+        if: ${{ matrix.skip-install == 'true' }}
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          NODE_VERSION: ${{ steps.action.outputs.node-version }}
+        run: |
+          [[ "$OUTCOME" == "success" && "$NODE_VERSION" == v24.* ]]
           test ! -e node_modules
 
   # An empty .git directory counts as a checkout, as in download-metadata.sh:

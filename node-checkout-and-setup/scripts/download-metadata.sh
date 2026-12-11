@@ -4,20 +4,21 @@
 # Downloads the repository metadata that the action needs before checkout:
 # .nvmrc (to pick a Node.js version), package.json (for the package manager
 # and the cache paths), the lockfile (for the lookup-only cache check) and,
-# for pnpm, pnpm-workspace.yaml (for the cache paths). Files that already
-# exist in the workspace are used as they are. Nothing is downloaded into a
-# workspace that is already checked out (has .git): the files there belong to
-# the checked-out commit, which may differ from `ref` or github.sha.
+# for pnpm, pnpm-workspace.yaml (for the cache paths and key). Files that
+# already exist in the workspace are used as they are. Nothing is downloaded
+# into a workspace that is already checked out (has .git): the files there
+# belong to the checked-out commit, which may differ from `ref` or github.sha.
 #
 # Environment:
 #   IS_HIGH_RISK_ENVIRONMENT, CACHE_NODE_MODULES, SKIP_INSTALL, INPUT_NODE_VERSION
 #   OWNER_AND_REPO, COMMIT_HASH, REPO_VISIBILITY, GH_TOKEN
-#   METADATA_DIR: where to put .nvmrc, package.json and pnpm-workspace.yaml
+#   METADATA_DIR: where to put .nvmrc and package.json
 #   ACTION_PATH: the action's directory
 #
 # Outputs (to $GITHUB_OUTPUT): checked-out, nvmrc-path, package-json-path,
 #   package-manager, lockfile, lockfile-available, pnpm-workspace-path,
-#   pnpm-workspace-missing
+#   pnpm-workspace-missing. The last five are empty or false unless the job is
+#   low-risk and installs.
 
 set -euo pipefail
 
@@ -125,52 +126,66 @@ elif [[ "$download_cache_metadata" == "true" ]]; then
 fi
 write_output "package-json-path" "$package_json_path"
 
-detected="$("$ACTION_PATH/scripts/detect-package-manager.sh" "$package_json_path")"
-read -r package_manager lockfile <<<"$detected"
-write_output "package-manager" "$package_manager"
-write_output "lockfile" "$lockfile"
-
-# hashFiles() only sees the workspace, so the lockfile is downloaded into the
-# workspace root. actions/checkout overwrites it later. A failed download only
-# disables the lookup-only cache check. In a checkout, the action doesn't
-# check out again, so nothing would replace a downloaded lockfile: its
-# lockfile is used as it is, or there is none.
+# The package manager, lockfile and pnpm-workspace.yaml are used only for the
+# node_modules cache, in a low-risk job that installs. Elsewhere they are not
+# read, so a packageManager the action can't install with (npm, Bun) does not
+# fail a skip-install or high-risk job here. A job that installs reads the
+# package manager again, from the checked-out package.json.
+package_manager=""
+lockfile=""
 lockfile_available="false"
-if [[ -s "$lockfile" ]]; then
-  lockfile_available="true"
-elif [[ "$low_risk_cache_lookup" == "true" && "$checked_out" == "false" ]]; then
-  if download_file "$lockfile" "$lockfile"; then
-    lockfile_available="true"
-  else
-    echo "::warning::Failed to download $lockfile from ${OWNER_AND_REPO}@${COMMIT_HASH}; not checking for a cache hit before setup."
-  fi
-fi
-write_output "lockfile-available" "$lockfile_available"
-
-# pnpm reads its workspace packages from pnpm-workspace.yaml, not package.json.
-# A project without one has no workspace packages, which is different from a
-# failed download: compute-cache-paths.sh falls back to a broad path only for
-# the latter.
 pnpm_workspace_path=""
 pnpm_workspace_missing="false"
-if [[ "$package_manager" == "pnpm" ]]; then
-  if [[ -s pnpm-workspace.yaml ]]; then
-    pnpm_workspace_path="pnpm-workspace.yaml"
-  elif [[ "$checked_out" == "true" ]]; then
-    pnpm_workspace_missing="true"
-  elif [[ "$download_cache_metadata" == "true" ]]; then
-    pnpm_workspace_path="$METADATA_DIR/pnpm-workspace.yaml"
-    status=0
-    download_file "pnpm-workspace.yaml" "$pnpm_workspace_path" || status=$?
-    if [[ "$status" -ne 0 ]]; then
-      pnpm_workspace_path=""
-    fi
-    if [[ "$status" -eq 2 ]]; then
+if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" ]]; then
+  detected="$("$ACTION_PATH/scripts/detect-package-manager.sh" "$package_json_path")"
+  read -r package_manager lockfile <<<"$detected"
+
+  # hashFiles() only sees the workspace, so the files in the cache key (the
+  # lockfile, and pnpm-workspace.yaml for pnpm) are downloaded into the
+  # workspace root. actions/checkout overwrites them later. In a checkout, the
+  # action doesn't check out again, so nothing would replace a downloaded file:
+  # the files there are used as they are, or there are none.
+  #
+  # A failed download only disables the lookup-only cache check, whose key
+  # would then differ from the one after checkout.
+  lookup_possible="true"
+
+  # pnpm reads its workspace packages from pnpm-workspace.yaml, not
+  # package.json, and its build-script allowlist may be there too. A project
+  # without one has no workspace packages, which is different from a failed
+  # download: compute-cache-paths.sh falls back to a broad path only for the
+  # latter.
+  if [[ "$package_manager" == "pnpm" ]]; then
+    if [[ -s pnpm-workspace.yaml ]]; then
+      pnpm_workspace_path="pnpm-workspace.yaml"
+    elif [[ "$checked_out" == "true" ]]; then
       pnpm_workspace_missing="true"
-    elif [[ "$status" -ne 0 ]]; then
-      echo "::warning::Failed to download pnpm-workspace.yaml from ${OWNER_AND_REPO}@${COMMIT_HASH}; caching **/node_modules instead."
+    else
+      status=0
+      download_file "pnpm-workspace.yaml" "pnpm-workspace.yaml" || status=$?
+      if [[ "$status" -eq 0 ]]; then
+        pnpm_workspace_path="pnpm-workspace.yaml"
+      elif [[ "$status" -eq 2 ]]; then
+        pnpm_workspace_missing="true"
+      else
+        lookup_possible="false"
+        echo "::warning::Failed to download pnpm-workspace.yaml from ${OWNER_AND_REPO}@${COMMIT_HASH}; caching **/node_modules instead, and not checking for a cache hit before setup."
+      fi
+    fi
+  fi
+
+  if [[ -s "$lockfile" ]]; then
+    lockfile_available="$lookup_possible"
+  elif [[ "$low_risk_cache_lookup" == "true" && "$checked_out" == "false" ]]; then
+    if download_file "$lockfile" "$lockfile"; then
+      lockfile_available="$lookup_possible"
+    else
+      echo "::warning::Failed to download $lockfile from ${OWNER_AND_REPO}@${COMMIT_HASH}; not checking for a cache hit before setup."
     fi
   fi
 fi
+write_output "package-manager" "$package_manager"
+write_output "lockfile" "$lockfile"
+write_output "lockfile-available" "$lockfile_available"
 write_output "pnpm-workspace-path" "$pnpm_workspace_path"
 write_output "pnpm-workspace-missing" "$pnpm_workspace_missing"
