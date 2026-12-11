@@ -22,10 +22,12 @@ Versions:
 
 - Yarn 4.16 or later.
 - pnpm 12.7.0 or later (see `PNPM_MINIMUM_VERSION` in [`scripts/pnpm.sh`](scripts/pnpm.sh) for
-  why). A `pnpm-workspace.yaml` needs [mikefarah yq](https://github.com/mikefarah/yq) v4, which
-  GitHub-hosted runners provide. The npm on `PATH` stages the packages, and must be 11.15.0 or
-  later on every pnpm run, dry runs and runs with nothing to publish included: Node.js 24.18.0 or
-  later 24.x, or 26.3.0 or later, bundles it.
+  why). pnpm projects need bash 5 and jq 1.7 or later, and a `pnpm-workspace.yaml` also
+  [mikefarah yq](https://github.com/mikefarah/yq) v4: GitHub-hosted Ubuntu 24.04 runners provide
+  all three. Its `packages` may list only exact paths and `<dir>/*`, each optionally with a
+  leading `!`. The npm on `PATH` stages the packages, and must be 11.15.0 or later on every pnpm
+  run, dry runs and runs with nothing to publish included: Node.js 24.18.0 or later 24.x, or
+  26.3.0 or later, bundles it.
 
 The dry run's `pkdiff` report needs npm 7 or later (Node 16 and later).
 
