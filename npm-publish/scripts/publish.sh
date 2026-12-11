@@ -24,8 +24,6 @@ set -euo pipefail
 
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-PACKAGE_MANAGER="${PACKAGE_MANAGER:-yarn}"
-
 # shellcheck source=SCRIPTDIR/environment.sh
 source "$script_path/environment.sh"
 
@@ -48,12 +46,15 @@ case "$PACKAGE_MANAGER" in
     ;;
   pnpm)
     : "${ROOT_PNPM_VERSION:?ROOT_PNPM_VERSION must be set}"
+    if [[ "$DRY_RUN" == "false" ]]; then
+      : "${NPM_CLI:?NPM_CLI must be set}"
+    fi
     # shellcheck source=SCRIPTDIR/pnpm.sh
     source "$script_path/pnpm.sh"
-    ;;
-  *)
-    printf '::error::Unsupported package manager: %q\n' "$PACKAGE_MANAGER"
-    exit 1
+    # pnpm packs into this private directory, removed on exit, failures
+    # included.
+    work_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-pack.XXXXXX")"
+    trap 'rm -rf -- "$work_dir"' EXIT
     ;;
 esac
 
@@ -89,19 +90,18 @@ pnpm_pack_to() {
     --pack-destination "$2" | tee "$1"
 }
 
-# pnpm_pack <directory>: packs the package into <directory>, a new empty
-# directory, and prints the tarball's path. Fails unless the tarball's
-# package.json has the name and version that main.sh checked, and no
-# `workspace:` or `catalog:` range left. Run in a command substitution, where
-# bash turns set -e off, so failures return explicitly.
+# pnpm_pack: packs the package into a new directory in $work_dir, and prints
+# the tarball's path. Fails unless the tarball's package.json has the name and
+# version that main.sh checked, and no `workspace:` or `catalog:` range left,
+# an alias's (`npm:<name>@workspace:^`) included. Run in a command
+# substitution, where bash turns set -e off, so failures return explicitly.
 pnpm_pack() {
-  local dir="$1" report tarball manifest problem
-  report="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-pack.XXXXXX")" || return 1
+  local dir="$work_dir/pack" report="$work_dir/pack.json" tarball manifest problem
+  mkdir -- "$dir" || return 1
   run_quoted pnpm_pack_to "$report" "$dir" >&2 || return 1
   # The tarball's name comes from pnpm, which names `@scope/a`
   # scope-a-<version>.tgz.
   tarball="$(jq --raw-output 'if type == "object" and (.filename | type) == "string" then .filename else error("unexpected pnpm pack --json output") end' "$report")" || return 1
-  rm -f -- "$report"
   tarball="$dir/$(basename -- "$tarball")"
   if [[ ! -f "$tarball" || "$(find "$dir" -maxdepth 1 -name '*.tgz' | wc -l)" -ne 1 ]]; then
     echo "::error::pnpm pack did not write exactly one tarball for $package_name." >&2
@@ -113,7 +113,7 @@ pnpm_pack() {
       "The packed package.json has name \(.name | tojson) and version \(.version | tojson), not \($name)@\($version)."
     else
       [(.dependencies, .devDependencies, .peerDependencies, .optionalDependencies) // {} | to_entries[]
-        | select(.value | type == "string" and test("^(workspace|catalog):")) | .key] |
+        | select(.value | type == "string" and test("(^|@)(workspace|catalog):")) | .key] |
       if length > 0 then "The packed package.json of \($name) has workspace: or catalog: ranges left for: \(tojson)." else empty end
     end
   ' <<<"$manifest")" || return 1
@@ -140,13 +140,11 @@ if [[ "$DRY_RUN" == "false" ]]; then
       run_quoted "${publish_cmd[@]}"
       ;;
     pnpm)
-      # Packed into a new private directory, not PACK_DIR: main.sh reports a
+      # Packed into the private directory, not PACK_DIR: main.sh reports a
       # tarball there as a dry run.
-      publish_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-stage.XXXXXX")"
-      tarball="$(pnpm_pack "$publish_dir")"
+      tarball="$(pnpm_pack)"
       # stage-publish.sh turns workflow commands off around npm itself.
       "$script_path/stage-publish.sh" "$tarball"
-      rm -rf -- "$publish_dir"
       ;;
   esac
   exit 0
@@ -161,10 +159,9 @@ case "$PACKAGE_MANAGER" in
     tarball="$PACK_DIR/${package_name//\//-}-$package_version.tgz"
     ;;
   pnpm)
-    # pnpm_pack checks that PACK_DIR holds only this tarball, so pack into a
-    # new directory first.
-    pack_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-pack.XXXXXX")"
-    tarball="$(pnpm_pack "$pack_dir")"
+    # pnpm_pack checks that its directory holds only this tarball, so pack
+    # there first.
+    tarball="$(pnpm_pack)"
     # pnpm names both @scope/a and scope-a scope-a-<version>.tgz.
     if [[ -e "$PACK_DIR/$(basename -- "$tarball")" ]]; then
       echo "::error::$PACK_DIR already has a tarball named like $package_name's: another package's. Packages whose names differ only by an @ or a / can't be packed together."
@@ -172,7 +169,6 @@ case "$PACKAGE_MANAGER" in
     fi
     mv -- "$tarball" "$PACK_DIR/"
     tarball="$PACK_DIR/$(basename -- "$tarball")"
-    rm -rf -- "$pack_dir"
     ;;
 esac
 checksum="$(shasum -a 1 "$tarball" | cut -d' ' -f1)"

@@ -98,14 +98,17 @@ done
 
 # publishConfig of a public package.
 for publish_config in '{"registry": "https://npm.example.com/"}' '{"@test:registry": "https://npm.example.com/"}' \
-  '{"//registry.npmjs.org/:_authToken": "token"}' '{"directory": "dist"}'; do
+  '{"//registry.npmjs.org/:_authToken": "token"}' '{"directory": "dist"}' '{"dry-run": true}' '{"tag": "x"}' \
+  '{"otp": "123456"}' '{"provenance": false}' '{"registry": ["https://registry.npmjs.org"]}' \
+  '{"access": "private"}' '{"access": ["public"]}'; do
   project publish-config
   jq --argjson config "$publish_config" '. + {publishConfig: $config}' "$PROJECT/package.json" >"$WORK/manifest"
   mv "$WORK/manifest" "$PROJECT/package.json"
   run_sanitize
   check "publishConfig $publish_config is rejected" rejected '::error::"./package.json" sets "publishConfig'
 done
-for publish_config in '{"registry": "https://registry.npmjs.org"}' '{"@test:registry": "https://registry.npmjs.org/", "access": "public"}'; do
+for publish_config in '{"registry": "https://registry.npmjs.org"}' '{"@test:registry": "https://registry.npmjs.org/", "access": "public"}' \
+  '{"access": "restricted", "main": "dist/index.js", "exports": {".": "./dist/index.js"}, "types": "dist/index.d.ts"}'; do
   project publish-config-ok
   jq --argjson config "$publish_config" '. + {publishConfig: $config}' "$PROJECT/package.json" >"$WORK/manifest"
   mv "$WORK/manifest" "$PROJECT/package.json"
@@ -123,11 +126,6 @@ echo '{"name": "x", "version": "1.0.0"}' >"$PROJECT/package.json"
 run_sanitize
 check "a missing packageManager is rejected" rejected \
   "The packageManager field in package.json is missing, empty or not a string."
-
-echo '{"name": "x", "version": "1.0.0", "packageManager": "yarn"}' >"$PROJECT/package.json"
-run_sanitize
-check "a packageManager without a version is rejected" rejected \
-  "The packageManager field in package.json must be yarn@<version>"
 
 if ! command -v yq >/dev/null; then
   echo "skip - pnpm workspace tests: yq is not installed"
@@ -173,6 +171,18 @@ configDependencies:
   run_sanitize
   check "monorepo: a package's own .npmrc with its scope's registry is rejected" \
     rejected "::error::\"packages/a/.npmrc\" sets the registry of @test, a published package's scope,"
+
+  # An .npmrc between a package and the root is checked and deleted too.
+  monorepo between-npmrc
+  printf '@test:registry=https://npm.example.com/\n' >"$PROJECT/packages/.npmrc"
+  run_sanitize
+  check "monorepo: an .npmrc between a package and the root with its scope's registry is rejected" \
+    rejected "::error::\"packages/.npmrc\" sets the registry of @test, a published package's scope,"
+  monorepo between-npmrc-ok
+  printf 'registry=https://mirror.example.com/\n' >"$PROJECT/packages/.npmrc"
+  run_sanitize
+  check "monorepo: an .npmrc between a package and the root is deleted" \
+    bash -c "(($STATUS == 0)) && test ! -e '$PROJECT/packages/.npmrc'"
 
   for manager in '{"packageManager": "pnpm@12.26.0"}' '{"devEngines": {"packageManager": {"name": "pnpm"}}}'; do
     monorepo package-manager

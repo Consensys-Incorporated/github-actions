@@ -588,8 +588,8 @@ jobs:
           jq --exit-status '[.. | strings | select(test("^(workspace|catalog):"))] | length == 0' <<<"$manifest"
 
   # npm's half of a pnpm publish, as far as a test can take it without
-  # publishing: stage-publish.sh runs `npm stage publish --dry-run
-  # --provenance` on a tarball pnpm packed, with the job's OIDC token and the
+  # publishing: stage-publish.sh runs `npm stage publish --dry-run=true
+  # --provenance=true` on a tarball pnpm packed, with the job's OIDC token and the
   # npm on PATH (Node.js 24) or the pinned one that staging-npm.sh installs
   # (Node.js 22, whose npm is 10.x). It shows that npm accepts the action's
   # options and reaches OIDC in the isolated environment: npm fetches an ID

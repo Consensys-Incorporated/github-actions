@@ -37,10 +37,10 @@
 # `npm_config_*` variables, and npm publishes the tarball (stage-publish.sh).
 # For pnpm, this script also:
 #
-# 1. Rejects a public package whose `.npmrc` (the root's or the package's)
-#    sets the registry of the package's scope to another registry than
-#    `https://registry.npmjs.org`, as for `publishConfig.registry`; then
-#    deletes every such `.npmrc`. A `registry` setting without a scope is a
+# 1. Rejects a public package whose `.npmrc` (the root's, the package's, or
+#    one in a directory between them) sets the registry of the package's
+#    scope to another registry than `https://registry.npmjs.org`, as for
+#    `publishConfig.registry`; then deletes every such `.npmrc`. A `registry` setting without a scope is a
 #    mirror for installs, and is ignored, as Yarn's `npmRegistryServer` is.
 # 2. Rewrites `pnpm-workspace.yaml` with only its `packages`, `catalog` and
 #    `catalogs`, which packing needs, with aliases resolved. Every other
@@ -50,11 +50,14 @@
 # 3. Removes the lifecycle scripts pnpm runs when packing or publishing
 #    (`prepare`, `publish` and `postpublish` too) from every package, private
 #    ones included.
-# 4. Rejects a public package whose `publishConfig` sets a registry other than
-#    `https://registry.npmjs.org` (`registry`, or `@<scope>:registry`, which
-#    npm also reads from a tarball's `publishConfig`), a `//<host>/:` setting
-#    such as a token, or `directory`, which packs another directory than the
-#    one the action checked.
+# 4. Rejects a public package whose `publishConfig` has a key other than the
+#    manifest fields pnpm replaces when packing (PNPM_PUBLISH_CONFIG_KEYS
+#    below), `access` (`public` or `restricted`), and `registry` or
+#    `@<scope>:registry` set to `https://registry.npmjs.org`. npm reads a
+#    tarball's `publishConfig` as settings, so a key such as `dry-run`, `tag`
+#    or a `//<host>/:` token could change what `npm stage publish` does;
+#    `directory` would pack another directory than the one the action
+#    checked.
 # 5. Rejects packages other than the root that name a package manager, as for
 #    Yarn.
 #
@@ -81,6 +84,11 @@ source "$script_path/environment.sh"
 
 # The two registry URLs accepted, as JSON strings.
 NPM_REGISTRIES='["https://registry.npmjs.org", "https://registry.npmjs.org/"]'
+
+# The publishConfig keys pnpm reads when packing, other than `directory`: the
+# manifest fields it replaces with publishConfig's (PUBLISH_CONFIG_WHITELIST
+# in pnpm's exportable-manifest), and `executableFiles` and `linkDirectory`.
+PNPM_PUBLISH_CONFIG_KEYS='["bin", "browser", "cpu", "es2015", "esnext", "executableFiles", "exports", "imports", "libc", "linkDirectory", "main", "module", "os", "type", "types", "typesVersions", "typings", "umd:main", "unpkg"]'
 
 sanitize_yarn() {
   local rc_filename rc_path locations location manifest registry sanitized
@@ -176,9 +184,23 @@ check_npmrc() {
 }
 
 sanitize_pnpm() {
-  local locations location dir manifest problem scopes scope npmrc sanitized
+  local locations location dirs dir manifest problem scopes scope npmrc sanitized
   # Errors are printed to stderr as ::error:: commands.
   locations="$("$shared_scripts/workspaces.sh" list pnpm .)"
+
+  # Each package's directory and the directories between it and the root, the
+  # root included, once each. workspaces.sh rejects a location with a control
+  # character.
+  dirs="$(
+    while IFS= read -r location; do
+      dir="$location"
+      echo "$dir"
+      while [[ "$dir" != "." ]]; do
+        dir="$(dirname -- "$dir")"
+        echo "$dir"
+      done
+    done <<<"$locations" | LC_ALL=C sort -u
+  )"
 
   # The scopes of the public packages, one per line.
   scopes="$(
@@ -191,20 +213,16 @@ sanitize_pnpm() {
   # pnpm uses the pnpm-workspace.yaml nearest to the directory it runs in, so
   # one in a package's directory, or in a directory between it and the root,
   # would replace the root's, which is rewritten below.
-  while IFS= read -r location; do
-    dir="$location"
-    while [[ "$dir" != "." ]]; do
-      if [[ -e "$dir/pnpm-workspace.yaml" || -L "$dir/pnpm-workspace.yaml" ]]; then
-        echo "::error::\"$dir/pnpm-workspace.yaml\" is not supported: only the root's pnpm-workspace.yaml is."
-        exit 1
-      fi
-      dir="$(dirname -- "$dir")"
-    done
-  done <<<"$locations"
+  while IFS= read -r dir; do
+    if [[ "$dir" != "." ]] && [[ -e "$dir/pnpm-workspace.yaml" || -L "$dir/pnpm-workspace.yaml" ]]; then
+      echo "::error::\"$dir/pnpm-workspace.yaml\" is not supported: only the root's pnpm-workspace.yaml is."
+      exit 1
+    fi
+  done <<<"$dirs"
 
-  # .npmrc files: the root's, and each package's.
-  while IFS= read -r location; do
-    npmrc="$location/.npmrc"
+  # .npmrc files: the root's, each package's, and any between them.
+  while IFS= read -r dir; do
+    npmrc="$dir/.npmrc"
     if [[ -d "$npmrc" && ! -L "$npmrc" ]]; then
       echo "::error::\"$npmrc\" is a directory."
       exit 1
@@ -215,7 +233,7 @@ sanitize_pnpm() {
       done <<<"$scopes"
     fi
     rm -f -- "$npmrc"
-  done <<<"$locations"
+  done <<<"$dirs"
 
   if [[ -f pnpm-workspace.yaml ]]; then
     # workspaces.sh checked that yq is mikefarah yq v4 and that the file has
@@ -229,17 +247,21 @@ sanitize_pnpm() {
     manifest="$location/package.json"
 
     # The first problem with a public package's publishConfig, if any.
-    problem="$(jq --raw-output --argjson registries "$NPM_REGISTRIES" '
+    problem="$(jq --raw-output --argjson registries "$NPM_REGISTRIES" --argjson keys "$PNPM_PUBLISH_CONFIG_KEYS" '
       if .private == true or (.publishConfig | type) != "object" then empty
       else
         .publishConfig | to_entries[] |
-        if .key == "directory" then
-          "sets \"publishConfig.directory\". Packing another directory is not supported."
-        elif (.key | startswith("//")) then
-          "sets \"publishConfig[\(.key | tojson)]\". Credentials and registry settings in publishConfig are not supported."
-        elif (.key == "registry" or (.key | endswith(":registry"))) and (.value as $v | $registries | index($v) | not) then
-          "sets \"publishConfig[\(.key | tojson)]\" to \(.value | tojson). Only \"https://registry.npmjs.org\" is supported."
-        else empty end
+        if .key == "registry" or (.key | test("^@[^/]+:registry$")) then
+          if (.value | type) == "string" and (.value | IN($registries[])) then empty
+          else "sets \"publishConfig[\(.key | tojson)]\" to \(.value | tojson). Only \"https://registry.npmjs.org\" is supported."
+          end
+        elif .key == "access" then
+          if .value == "public" or .value == "restricted" then empty
+          else "sets \"publishConfig.access\" to \(.value | tojson). Only \"public\" and \"restricted\" are supported."
+          end
+        elif .key | IN($keys[]) then empty
+        else "sets \"publishConfig[\(.key | tojson)]\", which is not supported. publishConfig may set access, registry, @<scope>:registry and the fields pnpm replaces when packing: \($keys | join(", "))."
+        end
       end
     ' "$manifest" | head -n 1)"
     if [[ -n "$problem" ]]; then
@@ -259,10 +281,6 @@ sanitize_pnpm() {
 case "$PACKAGE_MANAGER" in
   yarn) sanitize_yarn ;;
   pnpm) sanitize_pnpm ;;
-  *)
-    printf '::error::Unsupported package manager: %q\n' "$PACKAGE_MANAGER"
-    exit 1
-    ;;
 esac
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
