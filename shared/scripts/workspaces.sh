@@ -34,9 +34,9 @@
 # segment or as part of a name, "?", braces, brackets, parentheses, "\",
 # absolute paths, and empty, "." or ".." segments.
 #
-# Yarn reads the "workspaces" field of <root>/package.json (an array, or an
-# object with "packages"), and follows each workspace's own "workspaces"
-# field. A project is a monorepo if the root package.json has a "workspaces"
+# Yarn reads the "workspaces" field of <root>/package.json, which must be an
+# array of patterns (the object form, {"packages": [...]}, fails), and follows
+# each workspace's own "workspaces" field. A project is a monorepo if the root package.json has a "workspaces"
 # field. A pnpm-workspace.yaml is ignored, as Yarn ignores it: the caller has
 # read the package manager from the required "packageManager" field. The list
 # is in the order `yarn workspaces list` uses: each workspace followed by its
@@ -240,12 +240,8 @@ workspace_children() {
 yarn_patterns() {
   local root="$1" dir="$2" source patterns
   source="$(escape_data "$dir")/package.json"
-  patterns="$(jq -r "
-    .workspaces
-    | if type == \"object\" then (.packages // []) else . end
-    | $PATTERNS_JQ
-  " "$root/$dir/package.json")" || {
-    error "Could not read the workspaces of $source."
+  patterns="$(jq -r ".workspaces | $PATTERNS_JQ" "$root/$dir/package.json")" || {
+    error "The workspaces field of $source must be an array of non-empty strings without control characters, such as [\"packages/*\"]. The object form, {\"packages\": [...]}, is not supported: move the patterns up to the workspaces field."
     return 1
   }
   parse_patterns "$source" "$patterns"

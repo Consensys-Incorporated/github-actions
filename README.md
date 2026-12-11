@@ -68,7 +68,7 @@ Three actions release packages from a push, each in its own job, in this order:
    monorepo, pushes a `<name>@<version>` tag per released package. Its job has
    `contents: write`, and nothing from the repository may run in it. The root `package.json`
    must name the package manager in its `packageManager` field, such as `"yarn@4.19.0"` or
-   `"pnpm@12.26.0"`. It finds a monorepo's packages in the `workspaces` field of `package.json`
+   `"pnpm@12.26.0"`. It finds a monorepo's packages in the `workspaces` array of `package.json`
    (Yarn) or in `pnpm-workspace.yaml` (pnpm); patterns may only be exact paths and `<dir>/*`,
    each optionally with a leading `!`. A monorepo needs a `release.config.json` with
    `{"versioningStrategy": "independent"}`, and every changelog needs `## [<version>]` headings;

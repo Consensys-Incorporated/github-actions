@@ -177,8 +177,19 @@ test_yarn() {
   expect "yarn: order, nested workspaces, skipped directories" \
     ". packages/a packages/b packages/n packages/n/plugins/p tools/cli" "$(workspaces list yarn "$dir")"
 
+  local workspaces_error="The workspaces field of ./package.json must be an array of non-empty strings"
   yarn_root "$dir" '{"packages": ["packages/*"]}'
-  expect "yarn: object form" ". packages/a packages/b packages/n packages/n/plugins/p" "$(workspaces list yarn "$dir")"
+  expect_failure "yarn: the object form fails (mode)" "$workspaces_error" mode yarn "$dir"
+  expect_failure "yarn: the object form fails (list)" "The object form, {\"packages\": [...]}, is not supported" list yarn "$dir"
+  for value in '"packages/*"' '[1]' '[null]' 'true'; do
+    yarn_root "$dir" "$value"
+    expect_failure "yarn: workspaces $value fails" "$workspaces_error" list yarn "$dir"
+  done
+  pkg "$dir/packages/n" '. + {private: true, workspaces: {packages: ["plugins/*"]}}'
+  yarn_root "$dir" '["packages/*"]'
+  expect_failure "yarn: the object form in a nested workspace fails" \
+    "The workspaces field of packages/n/package.json must be an array" list yarn "$dir"
+  pkg "$dir/packages/n" '. + {private: true, workspaces: ["plugins/*"]}'
 
   yarn_root "$dir" '[]'
   expect "yarn: an empty workspaces field is a monorepo" "monorepo" "$(workspaces mode yarn "$dir")"
@@ -206,7 +217,7 @@ test_yarn() {
   yarn_root "$dir" '["a%b/**"]'
   expect_failure "yarn: the pattern in the error is escaped" "Unsupported workspace pattern 'a%25b/**'" list yarn "$dir"
   yarn_root "$dir" '[""]'
-  expect_failure "yarn: an empty pattern fails" "Could not read the workspaces of ./package.json." list yarn "$dir"
+  expect_failure "yarn: an empty pattern fails" "$workspaces_error" list yarn "$dir"
 
   jq -n '{name: "root", version: "1.0.0", packageManager: "yarn@4.19.0"}' >"$dir/package.json"
   expect "yarn: no workspaces field is a single package" "single" "$(workspaces mode yarn "$dir")"
@@ -315,6 +326,8 @@ test_pnpm() {
   printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
   jq '. + {workspaces: ["tools/*"]}' "$dir/package.json" >"$WORK/p" && mv "$WORK/p" "$dir/package.json"
   expect "pnpm: a workspaces field in package.json is ignored" ". packages/a packages/b packages/test" "$(workspaces list pnpm "$dir")"
+  jq '. + {workspaces: {packages: ["tools/*", "**"]}}' "$dir/package.json" >"$WORK/p" && mv "$WORK/p" "$dir/package.json"
+  expect "pnpm: a workspaces object in package.json is ignored" ". packages/a packages/b packages/test" "$(workspaces list pnpm "$dir")"
   pnpm_root "$dir"
 
   mkdir "$dir/pnpm-workspace.yml"

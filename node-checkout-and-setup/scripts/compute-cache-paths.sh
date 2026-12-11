@@ -4,7 +4,9 @@
 # Computes the node_modules cache paths: the root node_modules and
 # <pattern>/node_modules for each workspace pattern.
 #
-# Yarn: also Yarn's install state. Workspace patterns come from package.json.
+# Yarn: also Yarn's install state. Workspace patterns come from the
+# "workspaces" field of package.json, which must be an array of strings (the
+# object form, {"packages": [...]}, fails).
 #
 # pnpm: workspace patterns come from pnpm-workspace.yaml (read with yq), whose
 # negated patterns are skipped. A project without one has only the root
@@ -39,22 +41,16 @@ if [[ "$PACKAGE_MANAGER" == "pnpm" ]]; then
     paths="$(printf '%s\n' "**/node_modules" "!**/node_modules/**/node_modules")"
   fi
 elif [[ "$PACKAGE_MANAGER" == "yarn" ]]; then
-  paths="$(
-    {
-      echo ".yarn/install-state.gz"
-      echo "node_modules"
-      jq -r '
-        (.workspaces // [])
-        | if type == "array" then .
-          elif type == "object" then (.packages // [])
-          elif type == "string" then [.]
-          else []
-          end
-        | .[]
-        | "\(.)/node_modules"
-      ' "$PACKAGE_JSON_FILE"
-    } | awk 'NF && !seen[$0]++'
-  )"
+  if ! workspace_paths="$(jq -r '
+    .workspaces // []
+    | if type == "array" and all(type == "string") then .[] + "/node_modules"
+      else error("workspaces must be an array of strings")
+      end
+  ' "$PACKAGE_JSON_FILE")"; then
+    echo "::error::The workspaces field of package.json must be an array of strings, such as [\"packages/*\"]. The object form, {\"packages\": [...]}, is not supported: move the patterns up to the workspaces field." >&2
+    exit 1
+  fi
+  paths="$(printf '%s\n' ".yarn/install-state.gz" "node_modules" "$workspace_paths" | awk 'NF && !seen[$0]++')"
 else
   echo "::error::Unsupported package manager: '$PACKAGE_MANAGER'." >&2
   exit 1
