@@ -22,7 +22,7 @@ failures=0
 # sorted, or an error if environment.sh fails.
 yarn_environment() {
   # shellcheck disable=SC2016 # Expanded by the inner shell.
-  env -i PATH="$PATH" "$@" bash -euo pipefail -c '
+  env -i PATH="$PATH" PACKAGE_MANAGER=yarn "$@" bash -euo pipefail -c '
     source "$1"
     env | grep -i "^yarn_" | LC_ALL=C sort || true
   ' _ "$ENVIRONMENT_SCRIPT" || echo "environment.sh failed with exit code $?"
@@ -83,7 +83,7 @@ check "no YARN_* variables: succeeds" \
 
 # Variables that merely contain YARN_ are left alone.
 # shellcheck disable=SC2016 # Expanded by the inner shell.
-actual="$(env -i PATH="$PATH" MY_YARN_SETTING=1 bash -euo pipefail -c '
+actual="$(env -i PATH="$PATH" PACKAGE_MANAGER=yarn MY_YARN_SETTING=1 bash -euo pipefail -c '
   source "$1"
   printf "%s" "${MY_YARN_SETTING:-}"
 ' _ "$ENVIRONMENT_SCRIPT" || echo "environment.sh failed with exit code $?")"
@@ -130,6 +130,10 @@ check "an unsupported package manager fails" \
   "::error::Unsupported package manager: npm"$'\n'"environment.sh failed with exit code 1" \
   "$(pnpm_environment npm 2>&1)"
 
+# shellcheck disable=SC2016 # Expanded by the inner shell.
+actual="$(env -i PATH="$PATH" bash -euo pipefail -c 'source "$1"' _ "$ENVIRONMENT_SCRIPT" 2>&1 || echo "failed")"
+check "PACKAGE_MANAGER unset fails" "true" "$([[ "$actual" == *"PACKAGE_MANAGER must be set"*failed ]] && echo true)"
+
 # bash can't unset variables whose names aren't valid shell names, such as
 # npm_config_@scope:registry, but passes them on to child processes. run_pnpm
 # (pnpm.sh) runs pnpm with an empty environment, so pnpm doesn't see them.
@@ -168,7 +172,7 @@ echo 'COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=1' >"$PROJECT/.corepack.env"
 # after sourcing the given script if any, and prints its output.
 corepack_yarn() {
   # shellcheck disable=SC2016 # Expanded by the inner shell.
-  (cd "$PROJECT" && env -i PATH="$PATH" HOME="$PROJECT" COREPACK_HOME="$PROJECT/corepack" bash -c '
+  (cd "$PROJECT" && env -i PATH="$PATH" HOME="$PROJECT" COREPACK_HOME="$PROJECT/corepack" PACKAGE_MANAGER=yarn bash -c '
     if [[ -n "$1" ]]; then source "$1"; fi
     corepack yarn --version 2>&1
   ' _ "$@" || true)

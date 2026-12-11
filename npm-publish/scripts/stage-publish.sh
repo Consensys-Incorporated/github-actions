@@ -15,7 +15,7 @@
 # README's Development section).
 #
 # Environment: NPM_CLI (the npm to run, 11.15.0 or later, as staging-npm.sh
-# prints; default `npm`), PUBLISH_NPM_TAG, REPOSITORY_VISIBILITY, and the
+# prints), PUBLISH_NPM_TAG, REPOSITORY_VISIBILITY, and the
 # variables npm's OIDC and provenance need (ACTIONS_ID_TOKEN_REQUEST_URL,
 # ACTIONS_ID_TOKEN_REQUEST_TOKEN and GitHub's default variables).
 #
@@ -26,7 +26,10 @@
 # and no npm_config_* or proxy variable from the caller's job either. The
 # registry, and the registry of the package's scope, are set on the command
 # line, which also takes precedence over the tarball's `publishConfig` (which
-# npm reads too; sanitize.sh rejects one that names another registry).
+# npm reads as settings too; sanitize.sh rejects keys other than the ones pnpm
+# uses, access and the npm registry). So are --dry-run, --provenance and
+# --access, always: --access is publishConfig.access if set, otherwise
+# restricted for a scoped package and public for another, as Yarn decides.
 # Lifecycle scripts don't run for a tarball; --ignore-scripts says so anyway.
 
 set -euo pipefail
@@ -41,7 +44,7 @@ if (($# != 1)) || [[ "$1" != /* ]]; then
   exit 2
 fi
 tarball="$1"
-npm_cli="${NPM_CLI:-npm}"
+: "${NPM_CLI:?NPM_CLI must be set}"
 : "${PUBLISH_NPM_TAG:?PUBLISH_NPM_TAG must be set}"
 
 if [[ ! -f "$tarball" ]]; then
@@ -52,7 +55,8 @@ fi
 # The package name selects the scope's registry option. publish.sh checked it
 # against the name needs-publish.sh validated; check it again here, as it
 # becomes an option.
-name="$(tar -O -xzf "$tarball" package/package.json | jq --raw-output '.name // ""')"
+manifest="$(tar -O -xzf "$tarball" package/package.json)"
+name="$(jq --raw-output '.name // ""' <<<"$manifest")"
 name_pattern='^(@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$'
 if [[ ! "$name" =~ $name_pattern ]]; then
   printf '::error::Invalid package name in %q: %q\n' "$tarball" "$name"
@@ -79,11 +83,22 @@ options=(
 if [[ "$name" == @*/* ]]; then
   options+=("--${name%%/*}:registry=$registry")
 fi
-if [[ "${REPOSITORY_VISIBILITY:-}" == "public" ]]; then
-  options+=(--provenance)
+# sanitize.sh allows only public or restricted.
+access="$(jq --raw-output '.publishConfig.access? // empty' <<<"$manifest")"
+if [[ "$access" != "public" && "$access" != "restricted" ]]; then
+  access=public
+  if [[ "$name" == @*/* ]]; then
+    access=restricted
+  fi
 fi
+options+=(--access "$access")
+provenance=false
+if [[ "${REPOSITORY_VISIBILITY:-}" == "public" ]]; then
+  provenance=true
+fi
+options+=("--provenance=$provenance" "--dry-run=$dry_run")
 if [[ "$dry_run" == "true" ]]; then
-  options+=(--dry-run --loglevel verbose)
+  options+=(--loglevel verbose)
 fi
 
 # What npm's OIDC token exchange (lib/utils/oidc.js, with ci-info) and
@@ -104,6 +119,6 @@ cd "$npm_home"
 token="$(openssl rand -hex 16)"
 echo "::stop-commands::$token"
 status=0
-env -i "${environment[@]}" "$npm_cli" "${options[@]}" -- "$tarball" || status=$?
+env -i "${environment[@]}" "$NPM_CLI" "${options[@]}" -- "$tarball" || status=$?
 echo "::$token::"
 exit "$status"

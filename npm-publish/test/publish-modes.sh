@@ -331,7 +331,7 @@ run_publish() {
   LOG="$(cd "$PKG" && env -u ACTIONS_ID_TOKEN_REQUEST_URL -u YARN_NPM_AUTH_TOKEN \
     PATH="$SHIMS:$PATH" SHIM_LOG="$WORK/shim.log" \
     PACK_DIR="$PACK_DIR" GITHUB_STEP_SUMMARY="$WORK/summary" \
-    PUBLISH_NPM_TAG=next DRY_RUN=true REPOSITORY_VISIBILITY=public ROOT_YARN_VERSION=4.18.1 "$@" "$SCRIPTS/publish.sh" 2>&1)"
+    PUBLISH_NPM_TAG=next DRY_RUN=true REPOSITORY_VISIBILITY=public PACKAGE_MANAGER=yarn ROOT_YARN_VERSION=4.18.1 "$@" "$SCRIPTS/publish.sh" 2>&1)"
   STATUS=$?
   set -e
 }
@@ -457,9 +457,6 @@ check "Yarn 3 fails" failed_with "Yarn 4.16.0 or higher is required"
 run_main SHIM_YARN_VERSION=4.16.0
 check "Yarn 4.16.0 is accepted, and packs as yarn@4.16.0; packing sets dry-run=true" \
   bash -c "(($STATUS == 0)) && grep -q 'yarn pack' '$WORK/shim.log' && grep -qx 'dry-run=true' '$WORK/output'"
-
-run_main SHIM_YARN_VERSION='4.18.1 --help'
-check "a Yarn version that isn't MAJOR.MINOR.PATCH fails" failed_with "Unexpected Yarn version"
 
 run_main DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=public
 check "polyrepo with OIDC: published" \
@@ -671,12 +668,17 @@ pnpm_packed() {
 
 # pnpm_staged_with <stage publish arguments>: packed outside PACK_DIR, then
 # staged by the npm shim with these arguments and the tarball, in a private
-# directory, with OIDC and provenance variables.
+# directory, with OIDC and provenance variables. The pack directory is gone.
 pnpm_staged_with() {
   local environment='[oidc=https://oidc/set gha=true workflow-ref=org/repo/.github/workflows/release.yml@refs/heads/main home=private]'
   ((STATUS == 0)) && [[ "$(wc -l <"$WORK/shim.log")" -eq 2 ]] && grep -qF "$pnpm_pack_args" "$WORK/shim.log" &&
-    [[ "$(sed -n 2p "$WORK/shim.log")" == "$1 -- $WORK/npm-publish-stage."*"/test-npm-publish-modes-1.2.3.tgz $environment" ]] &&
-    [[ -z "$(find "$PACK_DIR" -name '*.tgz')" ]] && [[ -z "$(find "$WORK" -maxdepth 1 -name 'npm-publish-stage.*')" ]]
+    [[ "$(sed -n 2p "$WORK/shim.log")" == "$1 -- $WORK/npm-publish-pack."*"/pack/test-npm-publish-modes-1.2.3.tgz $environment" ]] &&
+    [[ -z "$(find "$PACK_DIR" -name '*.tgz')" ]] && no_pack_dir_left
+}
+
+# no_pack_dir_left: publish.sh removed its private pack directory.
+no_pack_dir_left() {
+  [[ -z "$(find "$WORK" -maxdepth 1 -name 'npm-publish-pack.*')" ]]
 }
 
 run_pnpm_publish
@@ -689,19 +691,32 @@ check "pnpm, dry-run true: a tarball of the same name in PACK_DIR fails, and is 
   bash -c "(($STATUS != 0)) && grep -qF 'already has a tarball named like @test/npm-publish-modes' <<<\"\$1\" && test -f '$PNPM_TARBALL'" _ "$LOG"
 
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
-check "pnpm, dry-run false with OIDC: packs outside PACK_DIR and stages with npm, with provenance" \
-  pnpm_staged_with "npm $PNPM_STAGE_ARGS --provenance"
+check "pnpm, dry-run false with OIDC: packs outside PACK_DIR and stages with npm, with provenance, restricted access for a scoped package and an explicit --dry-run=false" \
+  pnpm_staged_with "npm $PNPM_STAGE_ARGS --access restricted --provenance=true --dry-run=false"
 # The second pair: stage-publish.sh's, around npm.
 # shellcheck disable=SC2016 # Expanded by the inner shell.
 check "pnpm, dry-run false: workflow commands are off while pnpm and npm run" \
   bash -c '[[ "$(grep -c "^::stop-commands::[0-9a-f]\{32\}$" <<<"$1")" -eq 2 && "$(grep -c "^::[0-9a-f]\{32\}::$" <<<"$1")" -eq 2 ]]' _ "$LOG"
 
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc REPOSITORY_VISIBILITY=private
-check "pnpm, dry-run false in a private repository: no provenance" pnpm_staged_with "npm $PNPM_STAGE_ARGS"
+check "pnpm, dry-run false in a private repository: no provenance" \
+  pnpm_staged_with "npm $PNPM_STAGE_ARGS --access restricted --provenance=false --dry-run=false"
+
+# npm reads the tarball's publishConfig as settings; the command line wins.
+jq '. + {publishConfig: {access: "public", "dry-run": true, provenance: false}}' "$PNPM_PKG/package.json" >"$WORK/manifest"
+mv "$WORK/manifest" "$PNPM_PKG/package.json"
+run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+check "pnpm: publishConfig.access is passed on; publishConfig's dry-run and provenance are overridden" \
+  pnpm_staged_with "npm $PNPM_STAGE_ARGS --access public --provenance=true --dry-run=false"
+pnpm_manifest
+
+run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc NPM_CLI=
+check "pnpm, dry-run false without NPM_CLI: fails without packing" \
+  bash -c "(($STATUS != 0)) && grep -qF 'NPM_CLI must be set' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
 
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc PUBLISH_NPM_TAG='beta tag'
 check "pnpm: npm-tag is passed to npm as one argument" \
-  pnpm_staged_with "npm ${PNPM_STAGE_ARGS/--tag next/--tag beta\\ tag} --provenance"
+  pnpm_staged_with "npm ${PNPM_STAGE_ARGS/--tag next/--tag beta\\ tag} --access restricted --provenance=true --dry-run=false"
 
 run_pnpm_publish DRY_RUN=false
 check "pnpm, dry-run false without OIDC: fails" failed_with "OIDC is not available"
@@ -721,8 +736,17 @@ for dry_run in true false; do
   run_pnpm_publish DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
   check "pnpm, dry-run $dry_run: a packed workspace: or catalog: range fails, and nothing is staged or kept" \
     bash -c "(($STATUS != 0)) && grep -q '^::error::The packed package.json of @test/npm-publish-modes has workspace: or catalog: ranges left for: \[\"is-number\",\"@test/b\"\]' <<<\"\$1\" && ! grep -q 'stage publish' '$WORK/shim.log' && [[ -z \"\$(find '$PACK_DIR' -name '*.tgz')\" ]]" _ "$LOG"
+  check "pnpm, dry-run $dry_run: a failed pack leaves no pack directory" no_pack_dir_left
 done
 reset_pnpm_shims
+
+# An alias's range: pnpm leaves it, and the shim does too.
+jq '.dependencies += {"b-alias": "npm:@test/b@workspace:^"}' "$PNPM_PKG/package.json" >"$WORK/manifest"
+mv "$WORK/manifest" "$PNPM_PKG/package.json"
+run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
+check "pnpm: a packed alias with a workspace: range fails" \
+  bash -c "(($STATUS != 0)) && grep -q 'ranges left for: \[\"b-alias\"\]' <<<\"\$1\" && ! grep -q 'stage publish' '$WORK/shim.log'" _ "$LOG"
+pnpm_manifest
 
 echo "@test/other" >"$WORK/pnpm-packed-name"
 run_pnpm_publish DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
@@ -777,15 +801,17 @@ for version in 11.28.13 11.29.0 12.7.0 12.8.0-rc.0 13.0.0; do
 done
 reset_pnpm_shims
 pnpm_manifest 1.2.3 'pnpm@12.26.0+sha512.0123456789abcdef'
+echo 12.26.0+sha512.0123456789abcdef >"$WORK/pnpm-version"
 run_pnpm_main
-check "pnpm: packageManager with a hash: packs as pnpm@<version>" bash -c "(($STATUS == 0)) && grep -q '^pnpm pack' '$WORK/shim.log'"
-# detect-package-manager.sh rejects these first.
-for spec in 'pnpm@^12.26.0' 'pnpm@12.26.0 --help' 'pnpm@https://example.invalid/pnpm.tgz' 'pnpm'; do
-  pnpm_manifest 1.2.3 "$spec"
-  run_pnpm_main
-  check "pnpm: packageManager '$spec' fails" failed_with \
-    "::error::The packageManager field in package.json must be pnpm@<version>, with an exact version"
-done
+check "pnpm: packageManager with a hash: packs as pnpm@<version>+<hash>, for Corepack to check" \
+  bash -c "(($STATUS == 0)) && grep -q '^pnpm pack' '$WORK/shim.log'"
+reset_pnpm_shims
+# detect-package-manager.sh rejects it before it reaches a command line; its
+# own tests cover the format.
+pnpm_manifest 1.2.3 'pnpm@12.26.0 --help'
+run_pnpm_main
+check "pnpm: packageManager 'pnpm@12.26.0 --help' fails" failed_with \
+  "::error::The packageManager field in package.json must be pnpm@<version>, with an exact SemVer version"
 pnpm_manifest
 
 # packageManager is required: a Yarn project without one fails too.
@@ -809,7 +835,7 @@ done
 
 # An older npm installs the pinned one from npm-cli/package-lock.json, in a
 # new directory, and stages with it.
-for version in 11.14.9 10.9.2; do
+for version in 11.14.9 10.9.2 11.15.0-pre.1; do
   echo "$version" >"$WORK/npm-version"
   mkdir -p "$WORK/staging-npm"
   echo "registry=https://example.invalid/" >"$WORK/staging-npm/.npmrc"

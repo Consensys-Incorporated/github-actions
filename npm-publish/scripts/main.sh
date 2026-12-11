@@ -59,10 +59,6 @@ case "$PACKAGE_MANAGER" in
     # would be the Yarn that the workspace's nearest package.json names:
     # Corepack resolves it per directory. Not YARN_*: environment.sh unsets
     # those.
-    if [[ ! "$yarn_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-      printf '::error::Unexpected Yarn version: %q\n' "$yarn_version"
-      exit 1
-    fi
     export ROOT_YARN_VERSION="$yarn_version"
     ;;
   pnpm)
@@ -82,10 +78,6 @@ case "$PACKAGE_MANAGER" in
       exit 1
     fi
     export ROOT_PNPM_VERSION
-    ;;
-  *)
-    printf '::error::Unsupported package manager: %q\n' "$PACKAGE_MANAGER"
-    exit 1
     ;;
 esac
 

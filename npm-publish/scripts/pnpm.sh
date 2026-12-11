@@ -33,11 +33,11 @@
 readonly PNPM_MINIMUM_VERSIONS="11.28.13 or later 11.x, or 12.7.0 or later"
 
 # pnpm_version_supported <version>: succeeds if <version> (MAJOR.MINOR.PATCH,
-# with an optional prerelease suffix) is a supported pnpm version. A
-# prerelease of a minimum version precedes it, so is not supported.
+# with an optional prerelease suffix and +<hash>) is a supported pnpm version.
+# A prerelease of a minimum version precedes it, so is not supported.
 pnpm_version_supported() {
   local major minor patch prerelease=false
-  IFS='.' read -r major minor patch <<<"$1"
+  IFS='.' read -r major minor patch <<<"${1%%+*}"
   if [[ "$patch" == *[!0-9]* ]]; then
     prerelease=true
   fi
@@ -53,26 +53,20 @@ pnpm_version_supported() {
   fi
 }
 
-# root_pnpm_version: prints the pnpm version that the root package.json's
-# `packageManager` field names (`pnpm@<version>`, optionally with a `+<hash>`),
-# or fails. Read from the file, not with `pnpm --version`: pnpm 11 loads the
-# repository's .pnpmfile.cjs for that, even with --ignore-pnpmfile. main.sh
-# has already checked the field with detect-package-manager.sh; the version
-# goes on a command line, so the format is checked again here.
+# root_pnpm_version: prints the pnpm version, with its +<hash> if any, that
+# the root package.json's `packageManager` field names, as main.sh checked it
+# with detect-package-manager.sh. Corepack checks the pnpm it runs against the
+# hash. Read from the file, not with `pnpm --version`: pnpm 11 loads the
+# repository's .pnpmfile.cjs for that, even with --ignore-pnpmfile.
 root_pnpm_version() {
-  local spec version
-  spec="$(jq --raw-output '.packageManager // "" | if type == "string" then . else "" end' package.json)"
-  version="${spec#pnpm@}"
-  version="${version%%+*}"
-  if [[ "$spec" != pnpm@* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-    printf '::error::Unexpected packageManager in package.json: %q. Expected pnpm@<version>.\n' "$spec" >&2
-    return 1
-  fi
-  echo "$version"
+  local spec
+  spec="$(jq --raw-output '.packageManager' package.json)"
+  echo "${spec#pnpm@}"
 }
 
 # run_pnpm <args...>: runs `corepack pnpm@$ROOT_PNPM_VERSION <args>` in the
-# current directory, in the environment described above.
+# current directory, in the environment described above. ROOT_PNPM_VERSION
+# may end in +<hash>.
 run_pnpm() {
   : "${ROOT_PNPM_VERSION:?ROOT_PNPM_VERSION must be set}"
   local home name status=0

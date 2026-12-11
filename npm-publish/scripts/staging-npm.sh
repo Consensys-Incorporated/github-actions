@@ -22,14 +22,20 @@ readonly MINIMUM_VERSION=11.15.0
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 lock_dir="$script_path/../npm-cli"
 
-# version_at_least <version> <minimum>: compares MAJOR.MINOR.PATCH, ignoring a
-# prerelease suffix.
+# version_at_least <version> <minimum>: compares MAJOR.MINOR.PATCH. A
+# prerelease of <minimum> precedes it, so is older.
 version_at_least() {
-  local major minor patch min_major min_minor min_patch
+  local major minor patch min_major min_minor min_patch prerelease=false
   IFS='.' read -r major minor patch <<<"$1"
   IFS='.' read -r min_major min_minor min_patch <<<"$2"
+  if [[ "$patch" =~ ^[0-9]+- ]]; then
+    prerelease=true
+  fi
   patch="${patch%%[!0-9]*}"
   [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] || return 1
+  if [[ "$prerelease" == "true" && "$major.$minor.$patch" == "$2" ]]; then
+    return 1
+  fi
   ((major > min_major || (major == min_major && (minor > min_minor || (minor == min_minor && patch >= min_patch)))))
 }
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Sourced by every script that runs Yarn or pnpm, with PACKAGE_MANAGER set to
-# what detect-package-manager.sh printed (yarn if unset).
+# what detect-package-manager.sh printed.
 #
 # `YARN_*` environment variables override the configuration file the action
 # controls (e.g. YARN_NPM_PUBLISH_REGISTRY), and the caller's job may set them.
@@ -33,7 +33,7 @@ for name in $(compgen -e | grep -i '^yarn_' || true); do
   esac
 done
 
-case "${PACKAGE_MANAGER:-yarn}" in
+case "${PACKAGE_MANAGER:?PACKAGE_MANAGER must be set}" in
   yarn) ;;
   pnpm)
     for name in $(compgen -e | grep -iE '^(pnpm|npm)_config_' || true); do

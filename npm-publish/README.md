@@ -14,15 +14,9 @@ that has already checked out the release commit and restored its build output.
 - The repository cannot run code while publishing.
 
 Supports Yarn and pnpm projects, by the root `package.json`'s `packageManager` field, which is
-required: `yarn@<version>` or `pnpm@<version>`, with an exact version and an optional `+<hash>`,
-as Corepack requires. The usage text of the shared
-[`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has the rule. A missing
-field, a value that isn't a string, a bare `yarn` or `pnpm`, a version that isn't exact, or any
-other package manager fails before anything is published or packed.
-
-**Breaking change:** earlier versions published a project without a `packageManager` field as
-Yarn; now the action fails there. Add, for example, `"packageManager": "yarn@4.19.0"` to the root
-`package.json`.
+required: `yarn@<version>` or `pnpm@<version>`. The usage text of the shared
+[`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has the rule; any other
+value fails before anything is published or packed.
 
 Versions:
 
@@ -120,15 +114,21 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
    For pnpm, on the packages that `pnpm-workspace.yaml` lists (as
    [`shared/scripts/workspaces.sh`](../shared/scripts/workspaces.sh) reads it, like
    `npm-publish-release`), or the root alone:
-   - fail if a public package's `.npmrc`, or the root's, sets the package's scope's registry to
-     another registry than `https://registry.npmjs.org`, then delete those `.npmrc` files (a
-     `registry` without a scope is an install mirror, and is ignored);
+   - fail if a public package's `.npmrc`, the root's, or one in a directory between them, sets the
+     package's scope's registry to another registry than `https://registry.npmjs.org`, then
+     delete those `.npmrc` files (a `registry` without a scope is an install mirror, and is
+     ignored);
    - rewrite `pnpm-workspace.yaml` with only `packages`, `catalog` and `catalogs`, dropping every
      setting, such as config dependencies and pnpmfiles, and fail if a package's directory, or one
      between it and the root, has a `pnpm-workspace.yaml` of its own;
-   - fail if a public package's `publishConfig` sets another registry (`registry` or
-     `@<scope>:registry`), a `//<host>/:` setting, or `directory`, or if a package other than the
-     root sets `packageManager` or `devEngines.packageManager`;
+   - fail if a public package's `publishConfig` has a key other than `access` (`public` or
+     `restricted`), `registry` or `@<scope>:registry` (`https://registry.npmjs.org` only), and
+     the manifest fields pnpm replaces when packing, such as `main`, `exports` or `bin`
+     (`PNPM_PUBLISH_CONFIG_KEYS` in `scripts/sanitize.sh` lists them). npm reads a tarball's
+     `publishConfig` as settings, so keys such as `tag`, `dry-run` or a `//<host>/:` token are
+     rejected, and so is `directory`, which packs another directory;
+   - fail if a package other than the root sets `packageManager` or
+     `devEngines.packageManager`;
    - delete `prepublish`, `prepublishOnly`, `prepack`, `postpack`, `prepare`, `publish` and
      `postpublish` scripts from every package.
 2. **Find the release pull request**: log the pull request that merged the commit. This is a
@@ -149,13 +149,16 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
      packs; with `dry-run: false` it runs `yarn npm publish --tag <tag> --staged`, plus
      `--provenance` for a public repository.
    - pnpm: it packs with the root's pnpm version, as
-     `corepack pnpm@<version> pack --ignore-scripts --ignore-pnpmfile --json`, which replaces
+     `corepack pnpm@<version>[+<hash>] pack --ignore-scripts --ignore-pnpmfile --json` (Corepack
+     checks a downloaded pnpm against the hash), which replaces
      `workspace:` and `catalog:` ranges with versions, and fails unless the tarball has the
-     package's name and version and no such range left. pnpm names the tarballs of `@scope/a` and
-     `scope-a` alike, so a dry run with both fails. With `dry-run: false`,
-     `scripts/stage-publish.sh` publishes the tarball with
-     `npm stage publish --tag <tag> --ignore-scripts`, plus `--provenance` for a public
-     repository.
+     package's name and version and no such range left, an alias's included. pnpm names the
+     tarballs of `@scope/a` and `scope-a` alike, so a dry run with both fails. With
+     `dry-run: false`, `scripts/stage-publish.sh` publishes the tarball with
+     `npm stage publish --tag <tag> --ignore-scripts --dry-run=false`, `--provenance=true` for a
+     public repository (otherwise `false`), and `--access` from `publishConfig.access`, otherwise
+     `restricted` for a scoped package and `public` for another, as Yarn does. These options
+     take precedence over the tarball's `publishConfig`.
    - Fail on an npm lookup error other than "not found", a package name that isn't a valid npm
      name, a version that isn't a strict semantic version (`v1.2.3` fails), or a workspace location
      with a control character.
