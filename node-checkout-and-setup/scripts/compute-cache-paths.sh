@@ -4,15 +4,17 @@
 # Computes the node_modules cache paths: the root node_modules and
 # <pattern>/node_modules for each workspace pattern.
 #
-# Yarn: also Yarn's install state. Workspace patterns come from package.json;
-# without one, falls back to **/node_modules.
+# Yarn: also Yarn's install state. Workspace patterns come from package.json.
 #
-# pnpm: workspace patterns come from pnpm-workspace.yaml, whose negated
-# patterns are skipped. A project without one has only the root node_modules.
-# If it is not known whether there is one (a failed download), falls back to
-# every node_modules directory outside another node_modules: pnpm keeps its
-# packages under node_modules/.pnpm, and the root node_modules already holds
-# them.
+# pnpm: workspace patterns come from pnpm-workspace.yaml (read with yq), whose
+# negated patterns are skipped. A project without one has only the root
+# node_modules.
+#
+# When the patterns are not known (no package.json, so the package manager is
+# not known either, or a failed pnpm-workspace.yaml download), falls back to
+# every node_modules directory outside another node_modules, plus Yarn's
+# install state. A cached node_modules directory already holds the ones
+# inside it, such as pnpm's packages under node_modules/.pnpm.
 #
 # Environment:
 #   PACKAGE_MANAGER: yarn or pnpm
@@ -23,6 +25,8 @@
 # Outputs (to $GITHUB_OUTPUT): paths (newline-separated)
 
 set -euo pipefail
+
+fallback_paths="$(printf '%s\n' ".yarn/install-state.gz" "**/node_modules" "!**/node_modules/**/node_modules")"
 
 if [[ "$PACKAGE_MANAGER" == "pnpm" ]]; then
   if [[ -n "$PNPM_WORKSPACE_FILE" && -s "$PNPM_WORKSPACE_FILE" ]]; then
@@ -35,7 +39,7 @@ if [[ "$PACKAGE_MANAGER" == "pnpm" ]]; then
   elif [[ "$PNPM_WORKSPACE_MISSING" == "true" ]]; then
     paths="node_modules"
   else
-    paths="$(printf '%s\n' "**/node_modules" "!**/node_modules/**/node_modules")"
+    paths="$fallback_paths"
   fi
 elif [[ -n "$PACKAGE_JSON_FILE" && -s "$PACKAGE_JSON_FILE" ]]; then
   paths="$(
@@ -55,7 +59,7 @@ elif [[ -n "$PACKAGE_JSON_FILE" && -s "$PACKAGE_JSON_FILE" ]]; then
     } | awk 'NF && !seen[$0]++'
   )"
 else
-  paths="$(printf '%s\n' ".yarn/install-state.gz" "**/node_modules")"
+  paths="$fallback_paths"
 fi
 
 delimiter="EOF_$(openssl rand -hex 16)"

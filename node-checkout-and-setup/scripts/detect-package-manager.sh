@@ -8,7 +8,9 @@
 #   pnpm pnpm-lock.yaml
 #
 # Yarn without the field, or without a package.json, as before pnpm support.
-# Fails for any other package manager.
+# Fails for any other package manager, with the error on stderr. The name in
+# the error is reduced to [A-Za-z0-9._-]: it comes from the repository, and a
+# newline in it could inject a workflow command.
 #
 # Usage: detect-package-manager.sh [path/to/package.json]
 
@@ -29,7 +31,8 @@ case "$name" in
     echo 'pnpm pnpm-lock.yaml'
     ;;
   *)
-    echo "::error::Unsupported packageManager '$name' in $package_json. Supported: yarn, pnpm."
+    safe_name="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9._-')"
+    echo "::error::Unsupported packageManager '$safe_name' in package.json. Supported: yarn, pnpm." >&2
     exit 1
     ;;
 esac
