@@ -7,8 +7,8 @@
 
 # bash_version_supported <major> <minor>
 #
-# Succeeds for bash 4.2 or later. The scripts use `declare -g` (4.2) and
-# associative arrays (4.0).
+# Succeeds for bash 4.2 or later, which the shared workspaces.sh requires too.
+# The scripts use associative arrays (4.0).
 bash_version_supported() {
   (($1 > 4 || ($1 == 4 && $2 >= 2)))
 }

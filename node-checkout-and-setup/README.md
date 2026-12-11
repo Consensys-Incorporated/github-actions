@@ -6,13 +6,15 @@ repository), sets up Node.js and Corepack, and installs dependencies with `yarn 
 
 The package manager comes from the `packageManager` field of the root `package.json`, which a job
 that installs requires: `pnpm@<version>` selects pnpm and `yarn@<version>` selects Yarn. The value
-must have the format Corepack requires, with an exact version and an optional `+<hash>`; the usage
+must have an exact SemVer version and an optional `+<hash>`; URL specs are not supported. The usage
 text of the shared [`detect-package-manager.sh`](../shared/scripts/detect-package-manager.sh) has
 the rule. Unless `skip-install`, a missing field, a value that isn't a string, a bare `pnpm` or
 `yarn`, a version that isn't exact, or any other package manager fails. Corepack installs the
 version given there, so pnpm projects need no `pnpm/action-setup` step. For pnpm, the runner needs
 [`yq`](https://github.com/mikefarah/yq) (as on GitHub-hosted runners) to read
-`pnpm-workspace.yaml`.
+`pnpm-workspace.yaml`. The action runs scripts from the repository's `shared/` directory, which
+`uses: <owner>/github-actions/node-checkout-and-setup@<ref>` downloads with it; a copy of
+`node-checkout-and-setup/` alone doesn't work.
 
 **Breaking change:** a job that installs (`skip-install: false`, high-risk or not) now fails
 without a valid `packageManager` field. Earlier versions installed such a project with Yarn. Add,
@@ -84,19 +86,16 @@ jobs:
      ref, as needed and unless already in the workspace: from `raw.githubusercontent.com` for a
      public repository, otherwise with `gh api` and the job token. The lockfile and
      `pnpm-workspace.yaml` are written to the workspace root, where the cache key can hash them,
-     and the checkout overwrites them. If `package.json` can't be downloaded, or has no valid
-     `packageManager`, the package manager is not known yet: the cache paths fall back as below,
-     there is no lookup in step 2, and step 3 reads the package manager from the checkout (and
-     fails if the field is missing or invalid).
+     and the checkout overwrites them. Each download is retried once, unless the file doesn't
+     exist at the ref.
    - In a workspace that is already a git repository, nothing is downloaded: its files belong to
      the commit checked out, which may differ from `ref` or the triggering commit. Without
      `node-version`, the action fails there if there is no `.nvmrc`.
-   - Without a root `package.json` or a valid `packageManager` in it, or, for pnpm, when
-     `pnpm-workspace.yaml` can't be downloaded, the workspace patterns are not known. The cache
-     paths then fall back to every `node_modules` outside another `node_modules`
-     (`**/node_modules`, `!**/node_modules/**/node_modules`), plus `.yarn/install-state.gz`.
-     Without a root `package.json` or a valid `packageManager` in it, unless `skip-install`, the
-     action then fails at the check in step 3.
+   - The action fails if the root `package.json` is missing or can't be downloaded, or if its
+     `packageManager` is missing or invalid.
+   - For pnpm, if `pnpm-workspace.yaml` can't be downloaded, the workspace patterns are not known:
+     the cache paths fall back to every `node_modules` outside another `node_modules`
+     (`**/node_modules`, `!**/node_modules/**/node_modules`), and there is no lookup in step 2.
 2. With `cache-node-modules` in a low-risk job, look up the cache key without downloading. On a
    hit, the job's purpose (warming the cache) is met and the remaining steps are skipped.
 3. If the workspace is not a git repository, check out `ref` with `fetch-depth: 1` and

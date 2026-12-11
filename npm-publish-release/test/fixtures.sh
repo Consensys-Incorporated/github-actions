@@ -201,11 +201,13 @@ monorepo_fixture() {
 # The monorepo fixture as a pnpm workspace, released as the same packages and
 # tags: b moves to packages/nested/b, found by "packages/**"; packages/internal
 # is excluded with "!"; tools/cli, an exact path, is already tagged, and its
-# own workspaces field, which pnpm ignores, lists an untagged package.
+# own workspaces field, which pnpm ignores, lists an untagged package. The
+# root's workspaces field ("packages/*", which would miss packages/nested/b)
+# is ignored too.
 pnpm_monorepo_fixture() {
   local dir="$1"
   monorepo_fixture "$dir"
-  jq 'del(.workspaces) + {packageManager: "pnpm@12.26.0"}' package.json >p && mv p package.json
+  jq '. + {packageManager: "pnpm@12.26.0"}' package.json >p && mv p package.json
   mkdir -p packages/nested
   mv packages/b packages/nested/b
   printf 'packages:\n  - "packages/**"\n  - "!packages/internal/**"\n  - tools/cli\n' >pnpm-workspace.yaml
@@ -1029,44 +1031,18 @@ test_pnpm_monorepo() {
 test_pnpm_errors() {
   local dir
 
-  dir="$WORK/pnpm-workspaces-field"
-  (pnpm_monorepo_fixture "$dir" && jq '. + {workspaces: ["packages/*"]}' package.json >p && mv p package.json && commit_changes)
-  run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "pnpm: a workspaces field in package.json fails" "package.json has a workspaces field, which pnpm ignores"
-
   dir="$WORK/pnpm-no-config"
   (pnpm_monorepo_fixture "$dir" && rm release.config.json && commit_changes)
   run_prepare "$dir" "$dir.existing-tags"
   expect_prepare_failure "pnpm monorepo without release.config.json fails" "release.config.json not found"
 
-  # packageManager is required, as <name>@<exact version>.
-  local missing="::error::The packageManager field in package.json is missing, empty or not a string."
-  dir="$WORK/pnpm-no-package-manager"
-  (pnpm_monorepo_fixture "$dir" && jq 'del(.packageManager)' package.json >p && mv p package.json && commit_changes)
-  run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "pnpm-workspace.yaml without packageManager fails" "$missing"
-
+  # packageManager is required; detect-package-manager.sh's own tests cover
+  # the format.
   dir="$WORK/yarn-no-package-manager"
   (monorepo_fixture "$dir" && jq 'del(.packageManager)' package.json >p && mv p package.json && commit_changes)
   run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "Yarn monorepo without packageManager fails" "$missing"
-
-  dir="$WORK/package-manager-not-a-string"
-  (monorepo_fixture "$dir" && jq '.packageManager = 4' package.json >p && mv p package.json && commit_changes)
-  run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "packageManager that isn't a string fails" "$missing"
-
-  dir="$WORK/pnpm-bare-package-manager"
-  (pnpm_monorepo_fixture "$dir" && jq '.packageManager = "pnpm"' package.json >p && mv p package.json && commit_changes)
-  run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "packageManager without a version fails" \
-    '::error::The packageManager field in package.json must be pnpm@<version>'
-
-  dir="$WORK/yarn-invalid-package-manager-version"
-  (monorepo_fixture "$dir" && jq '.packageManager = "yarn@4"' package.json >p && mv p package.json && commit_changes)
-  run_prepare "$dir" "$dir.existing-tags"
-  expect_prepare_failure "packageManager without an exact version fails" \
-    '::error::The packageManager field in package.json must be yarn@<version>'
+  expect_prepare_failure "Yarn monorepo without packageManager fails" \
+    "::error::The packageManager field in package.json is missing, empty or not a string."
 
   dir="$WORK/npm-package-manager"
   (monorepo_fixture "$dir" && jq '. + {packageManager: "npm@11.0.0"}' package.json >p && mv p package.json && commit_changes)

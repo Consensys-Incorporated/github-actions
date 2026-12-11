@@ -10,24 +10,20 @@
 # negated patterns are skipped. A project without one has only the root
 # node_modules.
 #
-# When the patterns are not known (the package manager is not known, because
-# package.json or a valid packageManager field is missing before checkout, or a
-# failed pnpm-workspace.yaml download), falls back to every node_modules
-# directory outside another node_modules, plus Yarn's install state. A cached
-# node_modules directory already holds the ones inside it, such as pnpm's
-# packages under node_modules/.pnpm.
+# When pnpm's patterns are not known (a failed pnpm-workspace.yaml download),
+# falls back to every node_modules directory outside another node_modules. A
+# cached node_modules directory already holds the ones inside it, such as
+# pnpm's packages under node_modules/.pnpm.
 #
 # Environment:
-#   PACKAGE_MANAGER: yarn, pnpm, or empty if not known
-#   PACKAGE_JSON_FILE: path to package.json, or empty (Yarn)
+#   PACKAGE_MANAGER: yarn or pnpm
+#   PACKAGE_JSON_FILE: path to package.json (Yarn)
 #   PNPM_WORKSPACE_FILE: path to pnpm-workspace.yaml, or empty (pnpm)
 #   PNPM_WORKSPACE_MISSING: true if the project has no pnpm-workspace.yaml (pnpm)
 #
 # Outputs (to $GITHUB_OUTPUT): paths (newline-separated)
 
 set -euo pipefail
-
-fallback_paths="$(printf '%s\n' ".yarn/install-state.gz" "**/node_modules" "!**/node_modules/**/node_modules")"
 
 if [[ "$PACKAGE_MANAGER" == "pnpm" ]]; then
   if [[ -n "$PNPM_WORKSPACE_FILE" && -s "$PNPM_WORKSPACE_FILE" ]]; then
@@ -40,9 +36,9 @@ if [[ "$PACKAGE_MANAGER" == "pnpm" ]]; then
   elif [[ "$PNPM_WORKSPACE_MISSING" == "true" ]]; then
     paths="node_modules"
   else
-    paths="$fallback_paths"
+    paths="$(printf '%s\n' "**/node_modules" "!**/node_modules/**/node_modules")"
   fi
-elif [[ "$PACKAGE_MANAGER" == "yarn" && -n "$PACKAGE_JSON_FILE" && -s "$PACKAGE_JSON_FILE" ]]; then
+elif [[ "$PACKAGE_MANAGER" == "yarn" ]]; then
   paths="$(
     {
       echo ".yarn/install-state.gz"
@@ -60,7 +56,8 @@ elif [[ "$PACKAGE_MANAGER" == "yarn" && -n "$PACKAGE_JSON_FILE" && -s "$PACKAGE_
     } | awk 'NF && !seen[$0]++'
   )"
 else
-  paths="$fallback_paths"
+  echo "::error::Unsupported package manager: '$PACKAGE_MANAGER'." >&2
+  exit 1
 fi
 
 delimiter="EOF_$(openssl rand -hex 16)"
