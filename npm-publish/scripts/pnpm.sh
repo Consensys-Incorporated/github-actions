@@ -53,15 +53,21 @@ pnpm_version_supported() {
   fi
 }
 
-# root_pnpm_version: prints the pnpm version, with its +<hash> if any, that
-# the root package.json's `packageManager` field names, as main.sh checked it
-# with detect-package-manager.sh. Corepack checks the pnpm it runs against the
-# hash. Read from the file, not with `pnpm --version`: pnpm 11 loads the
-# repository's .pnpmfile.cjs for that, even with --ignore-pnpmfile.
+# root_pnpm_version: prints the pnpm version that the root package.json's
+# `packageManager` field names, as main.sh checked it with
+# detect-package-manager.sh, with its +<hash> if that is one Corepack checks
+# the pnpm it downloads against (+sha<bits>.<hex>); other build metadata is
+# dropped, as Corepack would read it as a hash algorithm. Read from the file,
+# not with `pnpm --version`: pnpm 11 loads the repository's .pnpmfile.cjs for
+# that, even with --ignore-pnpmfile.
 root_pnpm_version() {
-  local spec
+  local spec version
   spec="$(jq --raw-output '.packageManager' package.json)"
-  echo "${spec#pnpm@}"
+  version="${spec#pnpm@}"
+  if [[ "$version" == *+* && ! "${version#*+}" =~ ^sha(1|224|256|384|512)\.[0-9a-f]+$ ]]; then
+    version="${version%%+*}"
+  fi
+  echo "$version"
 }
 
 # run_pnpm <args...>: runs `corepack pnpm@$ROOT_PNPM_VERSION <args>` in the
