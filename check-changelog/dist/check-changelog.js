@@ -12122,20 +12122,29 @@ function analyzePackageJsonDiff(diffOutput) {
 var import_picomatch = __toESM(require_picomatch2(), 1);
 var import_yaml = __toESM(require_dist(), 1);
 import path from "node:path";
+var PACKAGE_MANAGER_PATTERN = /^(?:yarn|pnpm)@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+function toSafeText(value) {
+  return value.replace(/[^A-Za-z0-9._-]/gu, "");
+}
 function detectPackageManager(packageJson) {
   const field = packageJson.packageManager;
-  const name = typeof field === "string" ? field.split("@")[0] ?? "" : "";
-  switch (name) {
-    case "":
-    case "yarn":
-      return "yarn";
-    case "pnpm":
-      return "pnpm";
-    default:
-      throw new Error(
-        `Unsupported packageManager '${name}' in package.json. Supported: yarn, pnpm.`
-      );
+  if (typeof field !== "string" || field === "") {
+    throw new Error(
+      'The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as "packageManager": "pnpm@<version>" or "packageManager": "yarn@<version>".'
+    );
   }
+  const name = field.split("@")[0] ?? "";
+  if (name !== "yarn" && name !== "pnpm") {
+    throw new Error(
+      `Unsupported packageManager '${toSafeText(name)}' in package.json. Supported: yarn, pnpm.`
+    );
+  }
+  if (!PACKAGE_MANAGER_PATTERN.test(field)) {
+    throw new Error(
+      `The packageManager field in package.json must be ${name}@<version>, with an exact version (X.Y.Z, optionally -<prerelease>) and optionally +<hash>, as Corepack requires. Set it to, for example, "packageManager": "${name}@<version>".`
+    );
+  }
+  return name;
 }
 function toPatterns(value, source) {
   if (!Array.isArray(value) || !value.every((pattern) => typeof pattern === "string")) {

@@ -6,9 +6,9 @@
 //
 // The workspace packages are the directories with a package.json that match
 // the workspace patterns: the `packages` list in pnpm-workspace.yaml if the
-// root package.json's `packageManager` is pnpm, otherwise its `workspaces`
-// array (Yarn). With no patterns, the repository is a single package. See
-// README.md for the pattern rules.
+// root package.json's `packageManager` (required) is pnpm, its `workspaces`
+// array if it is Yarn. With no patterns, the repository is a single package.
+// See README.md for the pattern rules.
 //
 // Usage: node check-changelog.js <repo-path> <base-branch> <pr-number>
 

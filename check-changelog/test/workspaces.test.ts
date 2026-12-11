@@ -23,18 +23,70 @@ describe('detectPackageManager', () => {
     assert.equal(detectPackageManager({ packageManager: 'yarn@4.16.0' }), 'yarn');
   });
 
-  it('defaults to Yarn without the field', () => {
-    assert.equal(detectPackageManager({}), 'yarn');
+  it('accepts a prerelease version and a hash', () => {
+    assert.equal(detectPackageManager({ packageManager: 'pnpm@12.26.0+sha512.abc123' }), 'pnpm');
+    assert.equal(detectPackageManager({ packageManager: 'yarn@4.0.0-rc.42' }), 'yarn');
+    assert.equal(
+      detectPackageManager({ packageManager: 'yarn@4.0.0-rc.42+sha224.0a1b' }),
+      'yarn',
+    );
   });
 
-  it('defaults to Yarn when the field is not a string', () => {
-    assert.equal(detectPackageManager({ packageManager: 42 }), 'yarn');
+  const missing =
+    /The packageManager field in package\.json is missing, empty or not a string\. Set it to .* "packageManager": "pnpm@<version>"/u;
+
+  it('rejects a missing field', () => {
+    assert.throws(() => detectPackageManager({}), missing);
+  });
+
+  it('rejects an empty field', () => {
+    assert.throws(() => detectPackageManager({ packageManager: '' }), missing);
+  });
+
+  it('rejects a field that is not a string', () => {
+    for (const packageManager of [42, null, true, ['pnpm@12.26.0'], { name: 'pnpm' }]) {
+      assert.throws(() => detectPackageManager({ packageManager }), missing);
+    }
+  });
+
+  it('rejects a bare name or a version that is not exact', () => {
+    for (const packageManager of [
+      'pnpm',
+      'pnpm@',
+      'pnpm@12',
+      'pnpm@12.26',
+      'pnpm@^12.26.0',
+      'pnpm@latest',
+      'pnpm@12.26.0 ',
+      'pnpm@12.26.0\n',
+      'pnpm@12.26.0+',
+      'pnpm@https://example.com/pnpm.tgz',
+    ]) {
+      assert.throws(
+        () => detectPackageManager({ packageManager }),
+        /The packageManager field in package\.json must be pnpm@<version>, with an exact version .* "packageManager": "pnpm@<version>"\.$/u,
+        packageManager,
+      );
+    }
+    assert.throws(
+      () => detectPackageManager({ packageManager: 'yarn' }),
+      /must be yarn@<version>.*"packageManager": "yarn@<version>"/u,
+    );
   });
 
   it('rejects any other package manager', () => {
     assert.throws(
       () => detectPackageManager({ packageManager: 'npm@11.0.0' }),
       /Unsupported packageManager 'npm' in package\.json\. Supported: yarn, pnpm\./u,
+    );
+  });
+
+  it('keeps only [A-Za-z0-9._-] of the name in the error', () => {
+    assert.throws(
+      () => detectPackageManager({ packageManager: 'x\n::add-mask::secret@1.0.0' }),
+      (error: Error) =>
+        error.message ===
+        "Unsupported packageManager 'xadd-masksecret' in package.json. Supported: yarn, pnpm.",
     );
   });
 });

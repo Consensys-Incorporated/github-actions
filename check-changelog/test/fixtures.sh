@@ -23,6 +23,10 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 BASE_BRANCH=main
 
+# Every fixture's root package.json names its package manager, which the check
+# requires.
+YARN="yarn@4.19.0"
+
 # Content of files outside the fixture repositories, which the output must
 # never show. Short enough to fit in the snippet of a JSON parse error.
 SECRET="LEAK-6f1d"
@@ -79,7 +83,9 @@ new_repo() {
 # origin, with a feature branch checked out.
 monorepo() {
   new_repo "$1"
-  jq -n '{name: "root", version: "1.0.0", private: true, workspaces: ["packages/*"]}' >package.json
+  jq -n --arg pm "$YARN" \
+    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/*"]}' \
+    >package.json
   for pkg in pub other; do
     mkdir -p "packages/$pkg/src"
     package_json "$pkg" 1.0.0 false >"packages/$pkg/package.json"
@@ -99,7 +105,7 @@ monorepo() {
 # Creates <dir>: a single-package repository (no workspaces).
 single_repo() {
   new_repo "$1"
-  package_json single 1.0.0 false >package.json
+  package_json single 1.0.0 false | jq --arg pm "$YARN" '.packageManager = $pm' >package.json
   changelog "" >CHANGELOG.md
   git add -A
   git commit -q -m base
@@ -243,7 +249,9 @@ case_deleted_package() {
 # which has no package.json.
 case_nested_workspace_pattern() {
   new_repo "$WORK/nested-workspace-pattern"
-  jq -n '{name: "root", version: "1.0.0", private: true, workspaces: ["packages/*/*"]}' >package.json
+  jq -n --arg pm "$YARN" \
+    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/*/*"]}' \
+    >package.json
   mkdir -p packages/group/foo/src
   package_json foo 1.0.0 false >packages/group/foo/package.json
   changelog "" >packages/group/foo/CHANGELOG.md
@@ -304,6 +312,61 @@ case_unsupported_package_manager() {
   mv package.json.tmp package.json
   commit
   expect fail "unsupported packageManager" "Unsupported packageManager 'bun' in package.json"
+}
+
+# The packageManager field is required, with an exact version. A change that
+# would pass with a valid field fails without one.
+# set_package_manager <jq filter>: applies the filter to the root package.json
+# and commits it on the feature branch, with a change and its entry.
+set_package_manager() {
+  jq "$1" package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+}
+
+missing_package_manager="The packageManager field in package.json is missing, empty or not a string."
+
+case_package_manager_missing() {
+  monorepo "$WORK/package-manager-missing"
+  set_package_manager 'del(.packageManager)'
+  expect fail "Yarn: packageManager missing" "$missing_package_manager" '"packageManager": "pnpm@<version>"'
+}
+
+case_package_manager_not_a_string() {
+  monorepo "$WORK/package-manager-not-a-string"
+  set_package_manager '.packageManager = {name: "yarn", version: "4.19.0"}'
+  expect fail "packageManager not a string" "$missing_package_manager"
+}
+
+case_package_manager_bare_name() {
+  monorepo "$WORK/package-manager-bare-name"
+  set_package_manager '.packageManager = "yarn"'
+  expect fail "packageManager without a version" \
+    "The packageManager field in package.json must be yarn@<version>" '"packageManager": "yarn@<version>"'
+}
+
+case_package_manager_invalid_version() {
+  monorepo "$WORK/package-manager-invalid-version"
+  set_package_manager '.packageManager = "yarn@^4.19"'
+  expect fail "packageManager with a version that isn't exact" \
+    "The packageManager field in package.json must be yarn@<version>"
+}
+
+case_package_manager_hash() {
+  monorepo "$WORK/package-manager-hash"
+  set_package_manager '.packageManager = "yarn@4.19.0+sha512.0123abcd"'
+  expect pass "packageManager with a hash" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+case_single_repo_package_manager_missing() {
+  single_repo "$WORK/single-package-manager-missing"
+  jq 'del(.packageManager)' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  changelog "$entry" >CHANGELOG.md
+  commit
+  expect fail "single package: packageManager missing" "$missing_package_manager"
 }
 
 # Creates <dir>: a pnpm workspace with the given pnpm-workspace.yaml, committed
@@ -460,6 +523,25 @@ case_pnpm_with_workspaces_field() {
   commit
   expect fail "pnpm: package.json also has a workspaces field" \
     "package.json has a workspaces field, but its packageManager is pnpm"
+}
+
+case_pnpm_without_package_manager() {
+  pnpm_monorepo "$WORK/pnpm-without-package-manager" "$PNPM_WORKSPACE"
+  jq 'del(.packageManager)' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >CHANGELOG.md
+  commit
+  expect fail "pnpm: pnpm-workspace.yaml without packageManager" "$missing_package_manager"
+}
+
+case_pnpm_bare_name() {
+  pnpm_monorepo "$WORK/pnpm-bare-name" "$PNPM_WORKSPACE"
+  jq '.packageManager = "pnpm"' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  commit
+  expect fail "pnpm: packageManager without a version" \
+    "The packageManager field in package.json must be pnpm@<version>" '"packageManager": "pnpm@<version>"'
 }
 
 case_pnpm_packages_not_a_list() {

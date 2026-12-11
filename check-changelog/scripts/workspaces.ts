@@ -13,27 +13,53 @@ import { parse as parseYaml } from 'yaml';
 export type PackageManager = 'yarn' | 'pnpm';
 
 /**
+ * A valid `packageManager` value, in the format Corepack requires:
+ * `<name>@<version>` with an exact version (`X.Y.Z`, optionally
+ * `-<prerelease>`), optionally followed by `+<hash>`. The repository's shell
+ * scripts apply the same rule.
+ */
+const PACKAGE_MANAGER_PATTERN =
+  /^(?:yarn|pnpm)@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+
+/**
+ * Reduces repository text to `[A-Za-z0-9._-]` before it goes into a message,
+ * so that it can't carry a workflow command.
+ *
+ * @param value - The text.
+ * @returns The text without any other character.
+ */
+function toSafeText(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]/gu, '');
+}
+
+/**
  * Detects the package manager from the root package.json's `packageManager`
- * field, as node-checkout-and-setup's detect-package-manager.sh does: `pnpm@…`
- * is pnpm, and `yarn@…`, no field or a value that is not a string is Yarn.
+ * field, which is required: `pnpm@<version>` is pnpm and `yarn@<version>` is
+ * Yarn.
  *
  * @param packageJson - The parsed root package.json.
- * @returns The package manager. Throws for any other package manager.
+ * @returns The package manager. Throws if the field is missing, empty or not
+ * a string, names another package manager, or has no exact version.
  */
 export function detectPackageManager(packageJson: Record<string, unknown>): PackageManager {
   const field = packageJson.packageManager;
-  const name = typeof field === 'string' ? (field.split('@')[0] ?? '') : '';
-  switch (name) {
-    case '':
-    case 'yarn':
-      return 'yarn';
-    case 'pnpm':
-      return 'pnpm';
-    default:
-      throw new Error(
-        `Unsupported packageManager '${name}' in package.json. Supported: yarn, pnpm.`,
-      );
+  if (typeof field !== 'string' || field === '') {
+    throw new Error(
+      'The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as "packageManager": "pnpm@<version>" or "packageManager": "yarn@<version>".',
+    );
   }
+  const name = field.split('@')[0] ?? '';
+  if (name !== 'yarn' && name !== 'pnpm') {
+    throw new Error(
+      `Unsupported packageManager '${toSafeText(name)}' in package.json. Supported: yarn, pnpm.`,
+    );
+  }
+  if (!PACKAGE_MANAGER_PATTERN.test(field)) {
+    throw new Error(
+      `The packageManager field in package.json must be ${name}@<version>, with an exact version (X.Y.Z, optionally -<prerelease>) and optionally +<hash>, as Corepack requires. Set it to, for example, "packageManager": "${name}@<version>".`,
+    );
+  }
+  return name;
 }
 
 /**
