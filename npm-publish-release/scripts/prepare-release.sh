@@ -93,10 +93,6 @@ case "$package_manager" in
       require_committed pnpm-workspace.yaml
     fi
     ;;
-  *)
-    echo "::error::Unsupported package manager '$(escape_data "$package_manager")'."
-    exit 1
-    ;;
 esac
 mode="$("$SHARED_SCRIPTS/workspaces.sh" mode "$package_manager" .)"
 

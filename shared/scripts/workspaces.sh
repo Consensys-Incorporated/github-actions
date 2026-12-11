@@ -27,18 +27,20 @@
 # workspaces, children sorted at each level.
 #
 # pnpm reads only the "packages" list of <root>/pnpm-workspace.yaml, with
-# mikefarah yq v4, and fails if the root package.json has a "workspaces"
-# field. A project is a monorepo if that list has a pattern other than "."
-# that doesn't start with "!"; a missing file, a file without "packages", or
-# "packages: []" means a single package. Patterns
-# may use "*" (one directory level) and "**" (any number of levels, including
-# none), or be literal paths. A pattern starting with "!" excludes the
-# directories it matches, wherever it appears in the list. Packages' own
-# "workspaces" fields and nested pnpm-workspace.yaml files are ignored.
-# Wildcards don't match names that start with "." and don't descend into
-# node_modules or symbolic links, so a pattern with a name that starts with
-# "." after a wildcard fails. There are no other default ignores. After the
-# root, the list is sorted.
+# mikefarah yq v4. The root package.json's "workspaces" field is ignored, as
+# pnpm ignores it. A project is a monorepo if that list has a pattern other
+# than "." that doesn't start with "!"; a missing file, a file without
+# "packages", or "packages: []" means a single package. Patterns may use "*"
+# (one directory level) and "**" (any number of levels, including none), or be
+# literal paths. A pattern starting with "!" excludes the directories it
+# matches, wherever it appears in the list. Packages' own "workspaces" fields
+# and nested pnpm-workspace.yaml files are ignored. Wildcards don't match names
+# that start with "." and don't descend into node_modules, bower_components or
+# symbolic links to directories, so a pattern with a name that starts with "."
+# after a wildcard fails. There are no other default ignores. After the root,
+# the list is sorted. pnpm's other manifest formats, package.yaml and
+# package.json5, are not read: a directory with only one of them is not a
+# workspace.
 #
 # Either way, a workspace is a directory with a package.json, and any other
 # pattern ("..", braces, "?", character classes) fails rather than being
@@ -190,14 +192,10 @@ require_yq() {
   fi
 }
 
-# pnpm_check_root <root>: fails if the root package.json has a "workspaces"
-# field, which pnpm ignores.
+# pnpm_check_root <root>: fails if the root has a pnpm-workspace.yml, which
+# pnpm doesn't read.
 pnpm_check_root() {
   local root="$1"
-  if [[ -f "$root/package.json" && "$(jq 'has("workspaces")' "$root/package.json")" == "true" ]]; then
-    error "package.json has a workspaces field, which pnpm ignores. List the packages in pnpm-workspace.yaml and remove the workspaces field."
-    return 1
-  fi
   if [[ -e "$root/pnpm-workspace.yml" ]]; then
     error "pnpm reads pnpm-workspace.yaml, not pnpm-workspace.yml. Rename the file."
     return 1
@@ -224,7 +222,7 @@ pnpm_patterns() {
     return 1
   }
   jq -rs '
-    if length > 1 then error("more than one YAML document") end
+    if length > 1 then error("more than one YAML document") else . end
     | (if length == 0 then null else .[0] end)
     | if . == null then [] elif type == "array" then . else error("packages must be a list") end
     | .[]
@@ -295,8 +293,8 @@ pnpm_pattern_regex() {
 # pnpm_candidates <root> <pattern>: prints, NUL-separated, the directories
 # (relative to <root>, without "./") that <pattern> could match: its literal
 # leading directory and the directories under it, down to the depth the
-# pattern allows. Skips node_modules, names that start with "." and symbolic
-# links.
+# pattern allows. Skips node_modules, bower_components (as pnpm does), names
+# that start with "." and symbolic links.
 pnpm_candidates() {
   local root="$1" pattern="$2" prefix="" segment rest=0 globstar=false path start
   local -a segments depth=()
@@ -317,7 +315,7 @@ pnpm_candidates() {
   while IFS= read -r -d '' path; do
     path="${path#"$root"/}"
     printf '%s\0' "$path"
-  done < <(find "$start" -mindepth 1 ${depth[@]+"${depth[@]}"} \( -name node_modules -o -name '.*' \) -prune -o -type d -print0)
+  done < <(find "$start" -mindepth 1 ${depth[@]+"${depth[@]}"} \( -name node_modules -o -name bower_components -o -name '.*' \) -prune -o -type d -print0)
 }
 
 # pnpm_normalize <pattern>: prints <pattern> without leading "./" and

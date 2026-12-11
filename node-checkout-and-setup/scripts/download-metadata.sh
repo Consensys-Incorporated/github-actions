@@ -15,9 +15,12 @@
 #   METADATA_DIR: where to put .nvmrc and package.json
 #   ACTION_PATH: the action's directory
 #
+# Fails in a low-risk job that installs if package.json is missing, can't be
+# downloaded or has no valid packageManager field.
+#
 # Outputs (to $GITHUB_OUTPUT): checked-out, nvmrc-path, package-json-path,
 #   package-manager, lockfile, lockfile-available, pnpm-workspace-path,
-#   pnpm-workspace-missing. The last five are empty or false unless the job is
+#   pnpm-workspace-missing. The last six are empty or false unless the job is
 #   low-risk and installs.
 
 set -euo pipefail
@@ -28,15 +31,27 @@ rm -rf -- "$METADATA_DIR"
 mkdir -p "$METADATA_DIR"
 
 # Returns 0 on success, 2 if the file does not exist at the ref, and 1 on any
-# other failure. Leaves no file behind on failure.
+# other failure, after one retry. Leaves no file behind on failure.
 download_file() {
+  local status=0
+
+  if [[ -s "$2" ]]; then
+    return 0
+  fi
+  download_file_once "$@" || status=$?
+  if [[ "$status" -eq 1 ]]; then
+    echo "Failed to download $1; retrying in 3 seconds..."
+    sleep 3
+    status=0
+    download_file_once "$@" || status=$?
+  fi
+  return "$status"
+}
+
+download_file_once() {
   local file_path="$1"
   local destination="$2"
   local status=0 http_code error_file
-
-  if [[ -s "$destination" ]]; then
-    return 0
-  fi
 
   # Public repositories: the raw URL is served from a CDN and is not subject to
   # the REST API rate limit. Private repositories need an authenticated call.
@@ -84,13 +99,6 @@ if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$CACHE_NODE_MODULES" == "true" 
   low_risk_cache_lookup="true"
 fi
 
-# Metadata for the cache paths is needed only in a low-risk job that installs.
-# In a checkout, only the files there are used.
-download_cache_metadata="false"
-if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" && "$checked_out" == "false" ]]; then
-  download_cache_metadata="true"
-fi
-
 # .nvmrc is required only when node-version is not given; without either, the
 # Node.js version cannot be determined, so a missing .nvmrc in a checkout or a
 # failed download is fatal.
@@ -110,51 +118,48 @@ fi
 write_output "nvmrc-path" "$nvmrc_path"
 
 # package.json gives the package manager and the workspace node_modules paths
-# to cache. Without it, the package manager is not known: the cache falls back
-# to the broad **/node_modules path, and there is no cache check before setup.
-# A checkout without a root package.json is not a project the action can
-# install; the "Detect package manager" step fails there.
+# to cache, in a low-risk job that installs. There, the action fails without a
+# root package.json or a valid packageManager in it, before any cache is used.
+# A skip-install or high-risk job doesn't read packageManager here, so it
+# doesn't fail on it; a high-risk job that installs checks it after checkout,
+# in the "Detect package manager" step.
+skip_install_hint="Set skip-install to true to only set up Node.js."
 package_json_path=""
-if [[ -s package.json ]]; then
-  package_json_path="package.json"
-elif [[ "$download_cache_metadata" == "true" ]]; then
-  package_json_path="$METADATA_DIR/package.json"
-  if ! download_file "package.json" "$package_json_path"; then
-    package_json_path=""
-    echo "::warning::Failed to download package.json from ${OWNER_AND_REPO}@${COMMIT_HASH}; caching **/node_modules instead."
-  fi
-fi
-write_output "package-json-path" "$package_json_path"
-
-# The package manager, lockfile and pnpm-workspace.yaml are used only for the
-# node_modules cache, in a low-risk job that installs. Elsewhere packageManager
-# is not read here, so a skip-install or high-risk job doesn't fail on it.
-#
-# Nor does this step fail on it: a job that installs reads packageManager again
-# from the checked-out package.json, in the "Detect package manager" step,
-# which fails if it is missing or invalid. Here, without a package.json (not
-# downloaded yet, or the download failed) or without a valid packageManager,
-# the package manager is left unknown: compute-cache-paths.sh falls back to the
-# broad paths, and there is no cache check before setup.
 package_manager=""
 lockfile=""
 lockfile_available="false"
 pnpm_workspace_path=""
 pnpm_workspace_missing="false"
-detected=""
-if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" && -n "$package_json_path" ]]; then
-  # The script's ::error:: would be an annotation on a step that goes on, so
-  # its message goes into a warning instead. The script reduces anything from
-  # package.json in it to [A-Za-z0-9._-].
-  error_file="$METADATA_DIR/detect-package-manager.err"
-  if ! detected="$("$ACTION_PATH/../shared/scripts/detect-package-manager.sh" "$package_json_path" 2>"$error_file")"; then
-    detected=""
-    reason="$(sed -n 's/^::error:://p' "$error_file" | head -n 1)"
-    echo "::warning::Can't tell the package manager before checkout: ${reason:-detect-package-manager.sh failed.} Caching **/node_modules instead, and not checking for a cache hit before setup. The \"Detect package manager\" step checks package.json again after checkout."
+if [[ "$IS_HIGH_RISK_ENVIRONMENT" == "false" && "$SKIP_INSTALL" != "true" ]]; then
+  if [[ -s package.json ]]; then
+    package_json_path="package.json"
+  elif [[ "$checked_out" == "true" ]]; then
+    echo "::error::No non-empty package.json in the checked-out workspace. $skip_install_hint" >&2
+    exit 1
+  else
+    package_json_path="$METADATA_DIR/package.json"
+    status=0
+    download_file "package.json" "$package_json_path" || status=$?
+    if [[ "$status" -eq 2 ]]; then
+      echo "::error::No package.json in ${OWNER_AND_REPO}@${COMMIT_HASH}. $skip_install_hint" >&2
+      exit 1
+    elif [[ "$status" -ne 0 ]]; then
+      echo "::error::Failed to download package.json from ${OWNER_AND_REPO}@${COMMIT_HASH}." >&2
+      exit 1
+    fi
   fi
-  rm -f "$error_file"
-fi
-if [[ -n "$detected" ]]; then
+
+  detect_script="$ACTION_PATH/../shared/scripts/detect-package-manager.sh"
+  if [[ ! -x "$detect_script" ]]; then
+    echo "::error::shared/scripts/detect-package-manager.sh is missing. The action needs the repository's shared/ directory: use the whole repository, not a copy of node-checkout-and-setup/ alone." >&2
+    exit 1
+  fi
+  # The script reduces anything from package.json in its errors to
+  # [A-Za-z0-9._-].
+  if ! detected="$("$detect_script" "$package_json_path")"; then
+    echo "$skip_install_hint" >&2
+    exit 1
+  fi
   read -r package_manager lockfile <<<"$detected"
 
   # hashFiles() only sees the workspace, so the files in the cache key (the
@@ -201,6 +206,7 @@ if [[ -n "$detected" ]]; then
     fi
   fi
 fi
+write_output "package-json-path" "$package_json_path"
 write_output "package-manager" "$package_manager"
 write_output "lockfile" "$lockfile"
 write_output "lockfile-available" "$lockfile_available"

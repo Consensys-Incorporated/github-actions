@@ -76,6 +76,7 @@ pnpm pnpm-lock.yaml|{"packageManager":"pnpm@12.26.0"}
 pnpm pnpm-lock.yaml|{"packageManager":"pnpm@12.26.0+sha512.abc"}
 yarn yarn.lock|{"packageManager":"yarn@4.0.0-rc.42"}
 yarn yarn.lock|{"packageManager":"yarn@4.0.0-rc.42+sha224.0a1b"}
+pnpm pnpm-lock.yaml|{"packageManager":"pnpm@1.0.0-0.rc-1.0a"}
 EOF
 
   # detect_fails <name> <expected stderr> [<argument>...]: the script must
@@ -103,6 +104,7 @@ EOF
   detect_fails_json "empty file" "::error::No package.json" ""
   detect_fails_json "not JSON" "::error::package.json can't be read or is not a JSON object." "not json"
   detect_fails_json "not an object" "::error::package.json can't be read or is not a JSON object." "[]"
+  detect_fails_json "only whitespace" "::error::package.json can't be read or is not a JSON object." $' \n'
 
   local missing="::error::The packageManager field in package.json is missing, empty or not a string. Set it to the package manager and version the project uses, such as \"packageManager\": \"pnpm@<version>\""
   detect_fails_json "field missing" "$missing" '{}'
@@ -114,15 +116,18 @@ EOF
   for json in '"pnpm"' '"pnpm@"' '"pnpm@12"' '"pnpm@12.26"' '"pnpm@^12.26.0"' '"pnpm@latest"' \
     '"pnpm@12.26.0 "' '"pnpm@12.26.0\n"' '"pnpm@12.26.0+"' '"pnpm@https://example.com/pnpm.tgz"' \
     '"pnpm@012.26.0"' '"pnpm@12.026.0"' '"pnpm@12.26.0-"' '"pnpm@12.26.0-.."' '"pnpm@12.26.0-rc..1"' \
-    '"pnpm@12.26.0\u0000"' '"pnpm@12.26.0\n\n"' '" pnpm@12.26.0"' '"\npnpm@12.26.0"'; do
+    '"pnpm@12.26.0\u0000"' '"pnpm@12.26.0\n\n"' '" pnpm@12.26.0"' '"\npnpm@12.26.0"' \
+    '"pnpm@1.0.0-01"' '"pnpm@1.0.0-rc.01"' '"pnpm@1.0.0+.."' '"pnpm@1.0.0+a..b"' '"pnpm@1.0.0\\\\"'; do
     detect_fails_json "pnpm with an invalid version: $json" \
-      "::error::The packageManager field in package.json must be pnpm@<version>, with an exact version" \
+      "::error::The packageManager field in package.json must be pnpm@<version>, with an exact SemVer version (URL specs are not supported)" \
       "{\"packageManager\":$json}"
   done
   detect_fails_json "bare yarn" 'Set it to, for example, "packageManager": "yarn@<version>".' \
     '{"packageManager":"yarn"}'
   detect_fails_json "npm" "::error::Unsupported packageManager 'npm' in package.json. Supported: yarn, pnpm." \
     '{"packageManager":"npm@11.0.0"}'
+  detect_fails_json "no name" "::error::Unsupported packageManager '' in package.json." \
+    '{"packageManager":"@1.0.0"}'
 
   # The name comes from the repository: the error keeps only [A-Za-z0-9._-] of
   # it, so a newline in it can't start a workflow command.
@@ -207,6 +212,7 @@ test_pnpm() {
     mkdir -p packages/no-manifest
     pkg packages/node_modules/m
     pkg packages/a/node_modules/m
+    pkg packages/bower_components/m
     pkg packages/.hidden
     pkg tools/cli
     pkg tools/other
@@ -277,8 +283,8 @@ test_pnpm() {
   expect_failure "pnpm: a pattern that is not a string fails" "Could not read the packages" list pnpm "$dir"
 
   printf 'packages:\n  - packages/*\n' >"$dir/pnpm-workspace.yaml"
-  jq '. + {workspaces: ["packages/*"]}' "$dir/package.json" >"$WORK/p" && mv "$WORK/p" "$dir/package.json"
-  expect_failure "pnpm: a workspaces field in package.json fails" "package.json has a workspaces field" mode pnpm "$dir"
+  jq '. + {workspaces: ["tools/*"]}' "$dir/package.json" >"$WORK/p" && mv "$WORK/p" "$dir/package.json"
+  expect "pnpm: a workspaces field in package.json is ignored" ". packages/a packages/b packages/test" "$(workspaces list pnpm "$dir")"
   pnpm_root "$dir"
 
   mkdir "$dir/pnpm-workspace.yml"

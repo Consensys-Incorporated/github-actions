@@ -112,13 +112,6 @@ jobs:
           tmp="$(mktemp -d)"
 
           PACKAGE_JSON_FILE="$FIXTURE/package.json" check $'.yarn/install-state.gz\nnode_modules\npackages/*/node_modules'
-          # Without package.json, neither the package manager nor its
-          # workspace patterns are known: every top-level node_modules.
-          PACKAGE_JSON_FILE="" check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
-          # With package.json but no valid packageManager in it, the package
-          # manager is not known either.
-          PACKAGE_MANAGER="" PACKAGE_JSON_FILE="$FIXTURE/package.json" \
-            check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
 
           echo '{"workspaces":{"packages":["a/*","b","a/*"]}}' > "$tmp/object.json"
           PACKAGE_JSON_FILE="$tmp/object.json" check $'.yarn/install-state.gz\nnode_modules\na/*/node_modules\nb/node_modules'
@@ -136,7 +129,13 @@ jobs:
           # No pnpm-workspace.yaml: a single package.
           PNPM_WORKSPACE_MISSING=true check 'node_modules'
           # Not known (failed download): every top-level node_modules.
-          check $'.yarn/install-state.gz\n**/node_modules\n!**/node_modules/**/node_modules'
+          check $'**/node_modules\n!**/node_modules/**/node_modules'
+
+          # download-metadata.sh always gives one of the two.
+          if PACKAGE_MANAGER="" node-checkout-and-setup/scripts/compute-cache-paths.sh; then
+            echo "::error::Expected a failure without a package manager"
+            exit 1
+          fi
 
       - name: download-metadata.sh downloads from public and private sources
         env:
@@ -199,8 +198,18 @@ jobs:
             fi
             [[ -z "$(ls -A "$dir.meta")" && ! -e yarn.lock ]]
 
+            # Nor package.json, in a low-risk job that installs.
+            if IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION=24.x \
+              REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
+              "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh" 2> "$dir.stderr"; then
+              echo "::error::Expected failure without package.json in a checkout ($visibility)"
+              exit 1
+            fi
+            grep -q "No non-empty package.json in the checked-out workspace" "$dir.stderr"
+            [[ -z "$(ls -A "$dir.meta")" && ! -e package.json && ! -e yarn.lock ]]
+
             : > "$GITHUB_OUTPUT"
-            IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION=24.x \
+            IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=true INPUT_NODE_VERSION=24.x \
               REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
               "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh"
             cat "$GITHUB_OUTPUT"
@@ -232,7 +241,8 @@ jobs:
             [[ ! -e "$dir.meta/.nvmrc" ]]
           done
 
-      - name: download-metadata.sh only warns without yarn.lock and package.json
+      # This repository's own root has no package.json.
+      - name: download-metadata.sh fails without package.json, unless skip-install
         env:
           ACTION_PATH: ${{ github.workspace }}/node-checkout-and-setup
           GH_TOKEN: ${{ github.token }}
@@ -243,15 +253,36 @@ jobs:
             dir="$(mktemp -d)"
             cd "$dir"
             export GITHUB_OUTPUT="$dir.out"
-            IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION=24.x \
+            if IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION=24.x \
+              REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
+              "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh" 2> "$dir.stderr"; then
+              echo "::error::Expected failure without package.json ($visibility)"
+              exit 1
+            fi
+            grep -q "No package.json in $OWNER_AND_REPO@$COMMIT_HASH. Set skip-install to true" "$dir.stderr"
+            [[ ! -e yarn.lock && ! -e "$dir.meta/package.json" ]]
+
+            : > "$GITHUB_OUTPUT"
+            IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=true INPUT_NODE_VERSION=24.x \
               REPO_VISIBILITY="$visibility" METADATA_DIR="$dir.meta" \
               "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh"
-            cat "$GITHUB_OUTPUT"
-            grep -qx "nvmrc-path=" "$GITHUB_OUTPUT"
-            grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
             grep -qx "package-json-path=" "$GITHUB_OUTPUT"
-            [[ ! -e yarn.lock && ! -e "$dir.meta/package.json" ]]
+            grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
           done
+
+          # A failed download (a proxy that refuses connections) fails too,
+          # after a retry.
+          dir="$(mktemp -d)"
+          cd "$dir"
+          export GITHUB_OUTPUT="$dir.out"
+          if IS_HIGH_RISK_ENVIRONMENT=false CACHE_NODE_MODULES=true SKIP_INSTALL=false INPUT_NODE_VERSION=24.x \
+            REPO_VISIBILITY=public METADATA_DIR="$dir.meta" https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+            "$GITHUB_WORKSPACE/node-checkout-and-setup/scripts/download-metadata.sh" > "$dir.stdout" 2> "$dir.stderr"; then
+            echo "::error::Expected failure when package.json can't be downloaded"
+            exit 1
+          fi
+          grep -q "Failed to download package.json from" "$dir.stderr"
+          grep -q "Failed to download package.json; retrying" "$dir.stdout"
 
       - name: download-metadata.sh downloads nothing in high-risk mode with node-version
         env:
@@ -269,22 +300,19 @@ jobs:
           grep -qx "package-json-path=" "$GITHUB_OUTPUT"
           grep -qx "package-manager=" "$GITHUB_OUTPUT"
 
-      # The package manager matters here only to a low-risk job that installs.
-      # A skip-install or high-risk job doesn't read packageManager at all. A
-      # low-risk job that installs reads it, but doesn't fail on a missing or
-      # invalid one before checkout: it warns, leaves the package manager
-      # unknown (fallback cache paths, no lookup before setup), and the
-      # "Detect package manager" step fails after checkout.
-      - name: download-metadata.sh reads packageManager only for a low-risk install, and doesn't fail on it
+      # A skip-install or high-risk job doesn't read packageManager here. A
+      # low-risk job that installs fails on a missing or invalid one, before
+      # any cache is used.
+      - name: download-metadata.sh reads packageManager only for a low-risk install
         env:
           ACTION_PATH: ${{ github.workspace }}/node-checkout-and-setup
           OWNER_AND_REPO: ${{ github.repository }}
         run: |
           # run <package.json> <VAR=value>...: runs the script in a new
           # checked-out workspace, which becomes the current directory, with
-          # its stdout in "$PWD.stdout".
+          # its stderr in "$PWD.stderr". Returns the script's status.
           run() {
-            local json="$1" dir
+            local json="$1" dir status=0
             shift
             dir="$(mktemp -d)"
             cd "$dir"
@@ -295,37 +323,26 @@ jobs:
             export GITHUB_OUTPUT="$dir.out"
             env "$@" CACHE_NODE_MODULES=true INPUT_NODE_VERSION=24.x COMMIT_HASH=does-not-exist \
               REPO_VISIBILITY=public METADATA_DIR="$dir.meta" "$ACTION_PATH/scripts/download-metadata.sh" \
-              > "$dir.stdout" 2> "$dir.stderr"
-            cat "$dir.stdout" "$GITHUB_OUTPUT"
-            # Never an error annotation: the step goes on.
-            if grep -q '::error::' "$dir.stdout" "$dir.stderr"; then
-              echo "::error::Unexpected error from download-metadata.sh for $json ($*)"
-              exit 1
-            fi
+              2> "$dir.stderr" || status=$?
+            # Shown, but not as annotations.
+            sed 's/^::/: :/' "$dir.stderr" "$GITHUB_OUTPUT"
+            return "$status"
           }
+          for risk in "IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=true" \
+            "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=false" "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=true"; do
+            # shellcheck disable=SC2086
+            run '{"packageManager":42}' $risk
+            grep -qx "package-manager=" "$GITHUB_OUTPUT"
+          done
+
           for json in '{"packageManager":"npm@11.0.0"}' '{}' '{"packageManager":"pnpm"}' \
             '{"packageManager":"pnpm@12"}' '{"packageManager":42}'; do
-            echo "::group::$json"
-            for risk in "IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=true" \
-              "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=false" "IS_HIGH_RISK_ENVIRONMENT=true SKIP_INSTALL=true"; do
-              # shellcheck disable=SC2086
-              run "$json" $risk
-              grep -qx "package-manager=" "$GITHUB_OUTPUT"
-              # Not read: no warning about it.
-              if grep -q "Can't tell the package manager" "$PWD.stdout"; then
-                echo "::error::packageManager was read for $json ($risk)"
-                exit 1
-              fi
-            done
-            run "$json" IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false
-            grep -qx "package-manager=" "$GITHUB_OUTPUT"
-            grep -qx "lockfile=" "$GITHUB_OUTPUT"
-            grep -qx "lockfile-available=false" "$GITHUB_OUTPUT"
-            # The warning gives detect-package-manager.sh's reason.
-            grep -q "^::warning::Can't tell the package manager before checkout: .*packageManager" "$PWD.stdout"
-            # Nothing is left in the metadata directory.
-            [[ -z "$(ls -A "$PWD.meta")" ]]
-            echo "::endgroup::"
+            if run "$json" IS_HIGH_RISK_ENVIRONMENT=false SKIP_INSTALL=false; then
+              echo "::error::Expected failure for $json"
+              exit 1
+            fi
+            grep -q '^::error::.*packageManager' "$PWD.stderr"
+            grep -qx "Set skip-install to true to only set up Node.js." "$PWD.stderr"
           done
 
           # A valid one is read, and the lockfile in the workspace allows the
@@ -1005,8 +1022,9 @@ jobs:
           CACHE_HIT: ${{ steps.action.outputs.node-modules-cache-hit }}
         run: |
           [[ "$OUTCOME" == "failure" ]]
-          # The "Detect package manager" step runs right after the checkout
-          # step and before setup-node, which sets node-version.
+          # Without package.json, the action fails before checkout; without
+          # a lockfile, at the "Detect package manager" step, which runs before
+          # setup-node, which sets node-version.
           [[ -z "$NODE_VERSION" && "$CACHE_HIT" == "false" ]]
           test ! -e "$FILE"
           test ! -e node_modules
@@ -1024,14 +1042,10 @@ jobs:
       matrix:
         include:
           - { name: npm, filter: '.packageManager = "npm@11.0.0"', high-risk: 'false', skip-install: 'false' }
-          - { name: npm, filter: '.packageManager = "npm@11.0.0"', high-risk: 'false', skip-install: 'true' }
           - { name: missing, filter: 'del(.packageManager)', high-risk: 'false', skip-install: 'false' }
           - { name: missing, filter: 'del(.packageManager)', high-risk: 'true', skip-install: 'false' }
           - { name: missing, filter: 'del(.packageManager)', high-risk: 'false', skip-install: 'true' }
           - { name: missing, filter: 'del(.packageManager)', high-risk: 'true', skip-install: 'true' }
-          - { name: not a string, filter: '.packageManager = {name: "yarn"}', high-risk: 'false', skip-install: 'false' }
-          - { name: bare name, filter: '.packageManager = "yarn"', high-risk: 'false', skip-install: 'false' }
-          - { name: inexact version, filter: '.packageManager = "yarn@4"', high-risk: 'false', skip-install: 'false' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
