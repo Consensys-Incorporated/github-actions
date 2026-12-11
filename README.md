@@ -39,8 +39,8 @@ Each action's README documents it; an action without one is linked to its `actio
   if any, that is an array.
 - [`npm-is-release`](npm-is-release): on a push, decides whether the pushed commit is a release.
 - [`npm-publish`](npm-publish): publishes, staged and with OIDC (trusted publishing), the public
-  workspace packages whose version is not on npm yet. Supports Yarn 4.16 or later and pnpm 11.28.13
-  or later 11.x, or 12.7.0 or later, and requires the root `package.json`'s `packageManager`
+  workspace packages whose version is not on npm yet. Supports Yarn 4.16 or later and pnpm 12.7.0
+  or later, and requires the root `package.json`'s `packageManager`
   field; pnpm projects need npm 11.15.0 or later (Node.js 24.18.0 or later 24.x, or 26.3.0 or
   later), and pnpm workspaces mikefarah yq v4, which GitHub-hosted runners provide.
 - [`npm-publish-release`](npm-publish-release): creates the GitHub release for a release commit,

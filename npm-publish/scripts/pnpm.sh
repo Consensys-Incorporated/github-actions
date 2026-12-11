@@ -11,46 +11,31 @@
 # `NODE_OPTIONS`. Corepack keeps its cache, its `COREPACK_*` variables and the
 # job's proxy variables, so that it finds or downloads the same pnpm.
 
-# The lowest pnpm versions this action supports, by major version. The action
-# runs `pnpm pack --ignore-scripts --ignore-pnpmfile --json` in a checkout
-# without node_modules (the publish job doesn't install):
-#
-# - pnpm 11 accepts --ignore-scripts and --ignore-pnpmfile on `pack` since
-#   11.28.13 ("`pnpm pack` now accepts `--ignore-pnpmfile` and
-#   `--ignore-scripts`", https://github.com/pnpm/pnpm/releases/tag/v11.28.13,
-#   pnpm/pnpm#18132); earlier, it fails with "Unknown options".
-# - pnpm 12, a rewrite, accepts them on `pack` since 12.4.0 (not in the
-#   release notes; checked: 12.3.0 rejects them), and resolves `workspace:`
-#   ranges without node_modules since 12.7.0 ("now resolves `workspace:`
-#   dependencies from workspace manifests when `node_modules` is not
-#   installed", https://github.com/pnpm/pnpm/releases/tag/v12.7.0,
-#   pnpm/pnpm#6567); before, `pnpm pack` fails with
-#   ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL.
-#
-# `pack --json` dates from 9.14.1, and `--config.pm-on-fail=ignore` is ignored
-# by a pnpm that doesn't know the setting.
+# The lowest pnpm version this action supports. The action runs
+# `pnpm pack --ignore-scripts --ignore-pnpmfile --json` in a checkout without
+# node_modules (the publish job doesn't install). pnpm 12 accepts those
+# options on `pack` since 12.4.0 (not in the release notes; checked: 12.3.0
+# rejects them), and resolves `workspace:` ranges without node_modules since
+# 12.7.0 ("now resolves `workspace:` dependencies from workspace manifests
+# when `node_modules` is not installed",
+# https://github.com/pnpm/pnpm/releases/tag/v12.7.0, pnpm/pnpm#6567); before,
+# `pnpm pack` fails with ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL.
+# `--config.pm-on-fail=ignore` is ignored by a pnpm that doesn't know the
+# setting.
 # shellcheck disable=SC2034 # Used by the scripts that source this file.
-readonly PNPM_MINIMUM_VERSIONS="11.28.13 or later 11.x, or 12.7.0 or later"
+readonly PNPM_MINIMUM_VERSION=12.7.0
 
 # pnpm_version_supported <version>: succeeds if <version> (MAJOR.MINOR.PATCH,
-# with an optional prerelease suffix and +<hash>) is a supported pnpm version.
-# A prerelease of a minimum version precedes it, so is not supported.
+# with an optional prerelease suffix and +<hash>) is 12.7.0 or later. A
+# prerelease of 12.7.0 precedes it, so is not supported.
 pnpm_version_supported() {
-  local major minor patch prerelease=false
+  local major minor patch
   IFS='.' read -r major minor patch <<<"${1%%+*}"
-  if [[ "$patch" == *[!0-9]* ]]; then
-    prerelease=true
-  fi
-  patch="${patch%%[!0-9]*}"
-  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] || return 1
-  if [[ "$prerelease" == "true" ]] && [[ "$major.$minor.$patch" == "11.28.13" || "$major.$minor.$patch" == "12.7.0" ]]; then
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+ ]] || return 1
+  if [[ "$major.$minor.$patch" == 12.7.0?* ]]; then
     return 1
   fi
-  if ((major == 11)); then
-    ((minor > 28 || (minor == 28 && patch >= 13)))
-  else
-    ((major > 12 || (major == 12 && minor >= 7)))
-  fi
+  ((major > 12 || (major == 12 && minor >= 7)))
 }
 
 # root_pnpm_version: prints the pnpm version that the root package.json's
@@ -58,8 +43,9 @@ pnpm_version_supported() {
 # detect-package-manager.sh, with its +<hash> if that is one Corepack checks
 # the pnpm it downloads against (+sha<bits>.<hex>); other build metadata is
 # dropped, as Corepack would read it as a hash algorithm. Read from the file,
-# not with `pnpm --version`: pnpm 11 loads the repository's .pnpmfile.cjs for
-# that, even with --ignore-pnpmfile.
+# not with `pnpm --version`, which runs the pnpm that the checkout names (and
+# pnpm 11 loaded the repository's .pnpmfile.cjs for it, even with
+# --ignore-pnpmfile).
 root_pnpm_version() {
   local spec version
   spec="$(jq --raw-output '.packageManager' package.json)"

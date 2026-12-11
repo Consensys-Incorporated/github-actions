@@ -73,7 +73,7 @@ case "$PACKAGE_MANAGER" in
     # every package.
     ROOT_PNPM_VERSION="$(root_pnpm_version)"
     if ! pnpm_version_supported "$ROOT_PNPM_VERSION"; then
-      echo "::error::pnpm $PNPM_MINIMUM_VERSIONS is required. packageManager names pnpm $ROOT_PNPM_VERSION."
+      echo "::error::pnpm $PNPM_MINIMUM_VERSION or later is required. packageManager names pnpm $ROOT_PNPM_VERSION."
       exit 1
     fi
     export ROOT_PNPM_VERSION

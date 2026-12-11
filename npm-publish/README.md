@@ -21,11 +21,10 @@ value fails before anything is published or packed.
 Versions:
 
 - Yarn 4.16 or later.
-- pnpm 11.28.13 or later 11.x, or 12.7.0 or later (see `PNPM_MINIMUM_VERSIONS` in
-  [`scripts/pnpm.sh`](scripts/pnpm.sh) for why). A `pnpm-workspace.yaml` needs
-  [mikefarah yq](https://github.com/mikefarah/yq) v4, which GitHub-hosted runners provide. The
-  npm on `PATH` stages the packages, and must be 11.15.0 or later, in dry runs too: Node.js
-  24.18.0 or later 24.x, or 26.3.0 or later, bundles it.
+- pnpm 12.7.0 or later (see `PNPM_MINIMUM_VERSION` in [`scripts/pnpm.sh`](scripts/pnpm.sh) for
+  why). A `pnpm-workspace.yaml` needs [mikefarah yq](https://github.com/mikefarah/yq) v4, which
+  GitHub-hosted runners provide. The npm on `PATH` stages the packages, and must be 11.15.0 or
+  later, in dry runs too: Node.js 24.18.0 or later 24.x, or 26.3.0 or later, bundles it.
 
 The dry run's `pkdiff` report needs npm 7 or later (Node 16 and later).
 
@@ -133,8 +132,8 @@ else runs. With `dry-run: false`, a job without `id-token: write` fails instead 
 2. **Find the release pull request**: log the pull request that merged the commit. This is a
    separate step so that the Publish step doesn't hold the job's `GITHUB_TOKEN`.
 3. **Publish** (`scripts/main.sh`, `publish.sh`):
-   - Require Yarn ≥ 4.16, or pnpm 11.28.13 or later 11.x, or 12.7.0 or later, as the root's
-     `packageManager` names it. For pnpm, also require npm 11.15.0 or later on `PATH`.
+   - Require Yarn ≥ 4.16, or pnpm ≥ 12.7.0, as the root's `packageManager` names it. For pnpm,
+     also require npm 11.15.0 or later on `PATH`.
    - Find the public workspaces whose `name@version` is not on npm, skipping `0.0.0`. In a
      single-package repository (no `workspaces` field for Yarn; no `packages` in
      `pnpm-workspace.yaml` for pnpm), that is the root unless it's private.
