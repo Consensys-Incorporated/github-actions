@@ -732,8 +732,8 @@ check "pnpm: a tarball with another name fails, and nothing is staged" \
   bash -c "(($STATUS != 0)) && grep -qF '::error::The packed package.json has name \"@test/other\" and version \"1.2.3\", not @test/npm-publish-modes@1.2.3.' <<<\"\$1\" && ! grep -q 'stage publish' '$WORK/shim.log'" _ "$LOG"
 reset_pnpm_shims
 
-echo 11.28.13 >"$WORK/pnpm-version"
-run_pnpm_publish ROOT_PNPM_VERSION=11.28.13
+echo 12.7.0 >"$WORK/pnpm-version"
+run_pnpm_publish ROOT_PNPM_VERSION=12.7.0
 check "pnpm: the root's pnpm version packs, through corepack pnpm@<version>" pnpm_packed
 reset_pnpm_shims
 
@@ -765,12 +765,12 @@ check "pnpm: without sanitize.sh's package-manager output, fails" failed_with "S
 run_pnpm_main SANITIZED_PACKAGE_MANAGER=yarn
 check "pnpm: with sanitize.sh's output for Yarn, fails" failed_with "SANITIZED_PACKAGE_MANAGER is not 'pnpm'"
 
-for version in 11.28.12 12.6.0 10.30.0 11.0.0 11.28.13-rc.0 12.7.0-beta.1; do
+for version in 11.28.13 11.30.0 12.6.0 12.6.9 10.30.0 12.7.0-beta.1 12.7.0-0; do
   pnpm_manifest 1.2.3 "pnpm@$version"
   run_pnpm_main
-  check "pnpm $version fails" failed_with "pnpm 11.28.13 or later 11.x, or 12.7.0 or later is required. packageManager names pnpm $version."
+  check "pnpm $version fails" failed_with "pnpm 12.7.0 or later is required. packageManager names pnpm $version."
 done
-for version in 11.28.13 11.29.0 12.7.0 12.8.0-rc.0 13.0.0; do
+for version in 12.7.0 12.7.1 12.8.0-rc.0 12.10.0 13.0.0; do
   pnpm_manifest 1.2.3 "pnpm@$version"
   echo "$version" >"$WORK/pnpm-version"
   run_pnpm_main

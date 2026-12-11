@@ -248,7 +248,7 @@ EOF
         ;;
       pnpm-workspace-pnpm)
         pkg packages/new "$(jq -n --arg name "$NEW_PACKAGE_SCOPE/npm-publish-fixture-a" '{
-          name: $name, version: "1.0.0", packageManager: "pnpm@11.28.13"
+          name: $name, version: "1.0.0", packageManager: "pnpm@12.7.0"
         }')"
         ;;
       pnpm-canary)
