@@ -35,6 +35,11 @@ When migrating from an earlier version, drop `head-ref` and `repo` from existing
 [What is checked](#what-is-checked)). The field is read from the pull request's head, so a pull
 request opened before the field was added keeps failing until its branch is updated.
 
+**Breaking change:** workspace patterns may only be directory paths (`tools/cli`) or directory
+paths followed by `/*` (`packages/*`), either optionally starting with `!` (see
+[What is checked](#what-is-checked)). Replace `**` and other glob syntax: for example,
+`packages/**` with `packages/*` plus a `<dir>/*` pattern for each directory of nested packages.
+
 ## Inputs
 
 All inputs are optional and default to values from the `pull_request` event.
@@ -76,15 +81,16 @@ from:
   (or one the pull request deletes) and that the patterns match. The repository root and
   directories under `node_modules/` are never packages. pnpm's other manifest formats,
   `package.yaml` and `package.json5`, are not read.
-  - As in pnpm, each pattern is matched against `<directory>/package.json`, with `/package.json`
-    appended to the pattern. `*` matches one path segment and `**` any number, including none, so
-    `packages/**` includes nested packages such as `packages/group/foo`, and `apps/*/**` includes
-    `apps/web`. A pattern without wildcards, such as `tools/cli`, matches only that directory.
-    Wildcards don't match names that start with `.`.
-  - With `**`, every committed `package.json` below a package is a package of its own, test
-    fixtures included, as in pnpm. Exclude such directories with a `!` pattern.
-  - A pattern that starts with `!` excludes the directories it matches, wherever it is in the
-    list. `!packages/group/**` excludes `packages/group` and everything below it.
+  - A pattern is either a directory path, such as `tools/cli`, which matches only that
+    directory, or a directory path followed by `/*`, such as `packages/*`, which matches the
+    directories directly under it whose names don't start with `.`. List nested packages with a
+    pattern of their own: `packages/group/*` for `packages/group/foo`.
+  - Either form may start with `!` to exclude the directories it matches, wherever it is in the
+    list.
+  - Any other pattern fails the check, naming the pattern: `**`, a `*` that is not the whole
+    last segment (`packages/*/src`, `packages/foo-*`), other glob syntax (`?`, `[...]`, `{...}`,
+    `(...)`, `\`), and empty, `.` or `..` segments. A leading `./` and trailing slashes are
+    allowed.
   - No directory is excluded by default: `packages/*` matches `packages/test`.
 - Each changed file belongs to the deepest package that contains it: with packages at
   `packages/group` and `packages/group/foo`, a change in `packages/group/foo` needs an entry only
@@ -107,11 +113,12 @@ from:
 `packages: ['.']`): the root `CHANGELOG.md`'s `Unreleased` section must link the pull request.
 Other patterns that match no package fail the check.
 
-The pattern rules follow pnpm's. Yarn's are the same (checked against the source of Yarn 4.19),
-except for one case: Yarn doesn't search a directory that a `!` pattern excludes when the
-pattern's last segment has no wildcards, so it also excludes the directories below it. With
-`packages/**` and `!packages/group`, Yarn excludes `packages/group/foo` but this check includes
-it. Write `!packages/group/**` to exclude both with either package manager. Also unlike Yarn, the
+The supported patterns match what they match in pnpm. They match the same in Yarn (checked
+against the source of Yarn 4.19), except for one case: Yarn doesn't search a directory that a
+`!` pattern without a wildcard excludes, so it also excludes the directories below it. With
+`packages/*`, `packages/group/*` and `!packages/group`, Yarn excludes `packages/group/foo` but
+this check includes it. Add `!packages/group/*` to exclude it with either package manager. Also
+unlike Yarn, the
 check doesn't follow nested workspaces: a `workspaces` field in a package's own `package.json` is
 not read. Yarn 1 was not checked.
 
@@ -127,8 +134,7 @@ ends at the first following line (unchanged, removed or added) that starts with 
 
 The check script is `scripts/check-changelog.ts`, and `scripts/workspaces.ts` finds the workspace
 packages. The action runs `dist/check-changelog.js`, an unminified esbuild bundle of the scripts
-with `semver`, `yaml` (to read `pnpm-workspace.yaml`), `picomatch` (to match workspace patterns)
-and `@metamask/auto-changelog`'s `parseChangelog` (without the package's CLI dependencies). The
+with `semver`, `yaml` (to read `pnpm-workspace.yaml`) and `@metamask/auto-changelog`'s `parseChangelog` (without the package's CLI dependencies). The
 bundled packages' licenses are in `dist/LICENSES.txt`.
 
 Nothing is installed at run time; all dependencies are devDependencies, used only to build,

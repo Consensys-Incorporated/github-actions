@@ -9,7 +9,8 @@ Each action's README documents it; an action without one is linked to its `actio
 
 - [`check-changelog`](check-changelog): on a pull request, fails if a public workspace package
   has user-facing changes but its `CHANGELOG.md` has no entry linking the pull request. Reads Yarn
-  workspaces and pnpm workspaces, and requires the root `package.json`'s `packageManager` field.
+  workspaces and pnpm workspaces, with patterns limited to `<dir>` and `<dir>/*`, and requires the
+  root `package.json`'s `packageManager` field.
 - [`check-skip-merge-queue`](check-skip-merge-queue): in a merge queue run, reports whether the
   pull request's own run already tested the merge group's tree, so expensive jobs can be skipped.
 - [`docs-build`](docs-build/action.yml): builds a docs site with npm.

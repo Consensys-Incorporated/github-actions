@@ -4,7 +4,6 @@
 // workspace patterns, and which directories those patterns select.
 
 import path from 'node:path';
-import picomatch from 'picomatch';
 import { parse as parseYaml } from 'yaml';
 
 /**
@@ -118,17 +117,59 @@ export function getPnpmWorkspacePatterns(content: string): string[] {
 }
 
 /**
- * Turns a directory pattern into a pattern for the package.json in those
- * directories, as pnpm does, so that a trailing `**` also matches zero
- * segments (`apps/*` + `/**` matches `apps/web`). A leading `./` and trailing
- * slashes are dropped; a pattern that is then empty or `.` names the root.
+ * Characters with a meaning in glob syntax. A pattern may use none of them,
+ * apart from a leading `!` and a last segment that is exactly `*`.
+ */
+const GLOB_CHARACTERS = /[*?[\]{}()!\\]/u;
+
+/**
+ * Drops a leading `./` and trailing slashes from a directory pattern.
  *
  * @param pattern - The pattern, without a leading `!`.
- * @returns The package.json pattern.
+ * @returns The directory, or `.` for the root (also for an empty pattern).
  */
-function toManifestPattern(pattern: string): string {
+function normalizeDir(pattern: string): string {
   const dir = pattern.replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
-  return dir === '' || dir === '.' ? 'package.json' : `${dir}/package.json`;
+  return dir === '' ? '.' : dir;
+}
+
+/**
+ * A parsed workspace pattern: one directory, or with `wildcard`, the
+ * directories directly under `dir`.
+ */
+type ParsedPattern = { exclude: boolean; dir: string; wildcard: boolean };
+
+/**
+ * Parses a workspace pattern; README.md states the rule. A pattern is an
+ * exact path (`packages/foo`) or a path whose last segment is `*`
+ * (`packages/*`), either optionally negated by a leading `!`. A leading `./`
+ * and trailing slashes are dropped; a pattern that is then empty or `.` names
+ * the root.
+ *
+ * @param pattern - The workspace pattern.
+ * @returns The parsed pattern. Throws for any other glob syntax, such as
+ * `**`, `foo-*` or a `*` before the last segment, and for empty, `.` or `..`
+ * segments.
+ */
+function parsePattern(pattern: string): ParsedPattern {
+  const exclude = pattern.startsWith('!');
+  const dir = normalizeDir(exclude ? pattern.slice(1) : pattern);
+  if (dir === '.') {
+    return { exclude, dir, wildcard: false };
+  }
+  const segments = dir.split('/');
+  const wildcard = segments.at(-1) === '*';
+  const literals = wildcard ? segments.slice(0, -1) : segments;
+  const isSupported = literals.every(
+    (segment) =>
+      segment !== '' && segment !== '.' && segment !== '..' && !GLOB_CHARACTERS.test(segment),
+  );
+  if (!isSupported) {
+    throw new Error(
+      `Unsupported workspace pattern ${JSON.stringify(pattern)}. A pattern must be a directory path, such as packages/foo, or a directory path followed by /*, such as packages/*, optionally with a leading !. Other glob syntax, such as ** or a * anywhere else, is not supported.`,
+    );
+  }
+  return { exclude, dir: literals.length > 0 ? literals.join('/') : '.', wildcard };
 }
 
 /**
@@ -141,38 +182,34 @@ function toManifestPattern(pattern: string): string {
 export function namesOnlyRoot(patterns: string[]): boolean {
   return patterns
     .filter((pattern) => !pattern.startsWith('!'))
-    .every((pattern) => toManifestPattern(pattern) === 'package.json');
+    .every((pattern) => normalizeDir(pattern) === '.');
 }
 
 /**
  * Builds a matcher for workspace package directories. A directory matches if
  * any pattern without a leading `!` matches it and no pattern with one does,
- * wherever the `!` pattern is in the list. Like pnpm, a pattern is matched
- * against `<directory>/package.json` with `/package.json` appended to the
- * pattern: `*` matches one path segment, `**` any number (including none), and
- * a pattern without wildcards matches only that directory.
+ * wherever the `!` pattern is in the list. A pattern without a wildcard
+ * matches only that directory, and `<parent>/*` the directories directly under
+ * `<parent>` whose names don't start with `.`, as in pnpm and Yarn.
  *
- * @param patterns - The workspace patterns.
+ * @param patterns - The workspace patterns. Throws if one is not supported
+ * (see parsePattern).
  * @returns A function that tells whether a directory, relative to the
  * repository root and without a trailing slash (`.` for the root), is a
  * workspace package.
  */
 export function createWorkspaceMatcher(patterns: string[]): (dir: string) => boolean {
-  const include: string[] = [];
-  const exclude: string[] = [];
-  for (const pattern of patterns) {
-    if (pattern.startsWith('!')) {
-      exclude.push(toManifestPattern(pattern.slice(1)));
-    } else {
-      include.push(toManifestPattern(pattern));
-    }
-  }
-  const isIncluded = include.length > 0 ? picomatch(include) : () => false;
-  const isExcluded = exclude.length > 0 ? picomatch(exclude) : () => false;
-  return (dir) => {
-    const manifest = dir === '.' ? 'package.json' : `${dir}/package.json`;
-    return isIncluded(manifest) && !isExcluded(manifest);
+  const parsed = patterns.map(parsePattern);
+  const matchesAny = (dir: string, exclude: boolean): boolean => {
+    const parent = path.posix.dirname(dir);
+    const name = path.posix.basename(dir);
+    return parsed.some(
+      (pattern) =>
+        pattern.exclude === exclude &&
+        (pattern.wildcard ? pattern.dir === parent && !name.startsWith('.') : pattern.dir === dir),
+    );
   };
+  return (dir) => matchesAny(dir, false) && !matchesAny(dir, true);
 }
 
 /**

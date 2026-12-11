@@ -134,8 +134,8 @@ describe('getPackageJsonWorkspacePatterns', () => {
 describe('getPnpmWorkspacePatterns', () => {
   it('reads the packages list', () => {
     assert.deepEqual(
-      getPnpmWorkspacePatterns("packages:\n  - 'packages/**'\n  - '!packages/x'\n  - tools/cli\n"),
-      ['packages/**', '!packages/x', 'tools/cli'],
+      getPnpmWorkspacePatterns("packages:\n  - 'packages/*'\n  - '!packages/x'\n  - tools/cli\n"),
+      ['packages/*', '!packages/x', 'tools/cli'],
     );
   });
 
@@ -190,15 +190,28 @@ describe('createWorkspaceMatcher', () => {
     assert.equal(matches('packages/a'), true);
     assert.equal(matches('packages/a/b'), false);
     assert.equal(matches('packages'), false);
+    assert.equal(matches('other/a'), false);
   });
 
-  it('matches ** at any depth, with no default ignores', () => {
-    const matches = createWorkspaceMatcher(['packages/**']);
-    assert.equal(matches('packages/a'), true);
-    assert.equal(matches('packages/grp/b'), true);
-    assert.equal(matches('packages/test'), true);
-    assert.equal(matches('packages/n/x/test/y'), true);
-    assert.equal(matches('other/a'), false);
+  it('matches * under a nested directory, with no default ignores', () => {
+    const matches = createWorkspaceMatcher(['packages/group/*']);
+    assert.equal(matches('packages/group/a'), true);
+    assert.equal(matches('packages/group/test'), true);
+    assert.equal(matches('packages/group'), false);
+    assert.equal(matches('packages/a'), false);
+  });
+
+  it('matches a top-level * against the directories at the root', () => {
+    const matches = createWorkspaceMatcher(['*']);
+    assert.equal(matches('a'), true);
+    assert.equal(matches('a/b'), false);
+    assert.equal(matches('.'), false);
+  });
+
+  it("doesn't match names that start with . with *", () => {
+    const matches = createWorkspaceMatcher(['packages/*', '.config/tool']);
+    assert.equal(matches('packages/.hidden'), false);
+    assert.equal(matches('.config/tool'), true);
   });
 
   it('matches an exact path only', () => {
@@ -206,6 +219,7 @@ describe('createWorkspaceMatcher', () => {
     assert.equal(matches('tools/cli'), true);
     assert.equal(matches('tools/cli/sub'), false);
     assert.equal(matches('tools/cl'), false);
+    assert.equal(matches('tools'), false);
   });
 
   it('applies ! patterns wherever they are in the list', () => {
@@ -219,35 +233,27 @@ describe('createWorkspaceMatcher', () => {
     }
   });
 
-  it('excludes a subtree with a ! pattern ending in /**', () => {
-    const matches = createWorkspaceMatcher(['packages/**', '!packages/grp/**']);
-    assert.equal(matches('packages/grp'), false);
+  it('excludes the directories directly under one with a ! pattern ending in /*', () => {
+    const matches = createWorkspaceMatcher(['packages/*', 'packages/grp/*', '!packages/grp/*']);
+    assert.equal(matches('packages/grp'), true);
     assert.equal(matches('packages/grp/b'), false);
-    assert.equal(matches('packages/a'), true);
   });
 
-  it('excludes only the directory a ! pattern without wildcards names', () => {
-    const matches = createWorkspaceMatcher(['packages/**', '!packages/grp']);
+  it('excludes only the directory a ! pattern without a wildcard names', () => {
+    const matches = createWorkspaceMatcher(['packages/*', 'packages/grp/*', '!packages/grp']);
     assert.equal(matches('packages/grp'), false);
     assert.equal(matches('packages/grp/b'), true);
   });
 
   it('ignores a leading ./ and trailing slashes', () => {
-    const matches = createWorkspaceMatcher(['./packages/*/', '!./packages/x/']);
+    const matches = createWorkspaceMatcher(['./packages/*/', '!./packages/x/', 'tools//']);
     assert.equal(matches('packages/a'), true);
     assert.equal(matches('packages/x'), false);
-  });
-
-  it('lets a trailing ** match zero segments, as pnpm does', () => {
-    assert.equal(createWorkspaceMatcher(['apps/*/**'])('apps/web'), true);
-    assert.equal(createWorkspaceMatcher(['apps/*/**'])('apps/web/inner'), true);
-    const matches = createWorkspaceMatcher(['packages/**', '!packages/*/**']);
-    assert.equal(matches('packages/a'), false);
-    assert.equal(matches('packages/a/b'), false);
+    assert.equal(matches('tools'), true);
   });
 
   it('treats a pattern that is empty after normalizing as the root', () => {
-    const matches = createWorkspaceMatcher(['./', '.', 'packages/*', '!']);
+    const matches = createWorkspaceMatcher(['./', '.', '', 'packages/*', '!']);
     assert.equal(matches('packages/a'), true);
     assert.equal(matches('.'), false);
     assert.equal(createWorkspaceMatcher(['.'])('.'), true);
@@ -255,6 +261,47 @@ describe('createWorkspaceMatcher', () => {
 
   it('matches nothing with only ! patterns', () => {
     assert.equal(createWorkspaceMatcher(['!packages/x'])('packages/a'), false);
+  });
+
+  it('rejects other glob syntax, naming the pattern', () => {
+    for (const pattern of [
+      '**',
+      'packages/**',
+      '!packages/**',
+      'packages/*/**',
+      'packages/*/*',
+      '*/foo',
+      'packages/foo-*',
+      'packages/*-foo',
+      'packages/?',
+      'packages/[ab]',
+      'packages/{a,b}',
+      'packages/@(a|b)',
+      'packages/+(a)',
+      'packages/a\\*',
+      '!!packages/a',
+      'packages/!a',
+      'packages//a',
+      'packages/./a',
+      'packages/../a',
+      '../a',
+      '/packages/a',
+    ]) {
+      assert.throws(
+        () => createWorkspaceMatcher(['packages/*', pattern]),
+        (error: Error) =>
+          error.message.startsWith(`Unsupported workspace pattern ${JSON.stringify(pattern)}. `) &&
+          error.message.includes('such as packages/*'),
+        pattern,
+      );
+    }
+  });
+
+  it('accepts names with characters that are literal in glob syntax', () => {
+    const matches = createWorkspaceMatcher(['packages/@scope/*', 'tools/a+b', 'x/.y-z_1']);
+    assert.equal(matches('packages/@scope/a'), true);
+    assert.equal(matches('tools/a+b'), true);
+    assert.equal(matches('x/.y-z_1'), true);
   });
 });
 
@@ -273,20 +320,23 @@ describe('findWorkspacePackages', () => {
 
   it('keeps the directories with a package.json that the patterns match', () => {
     assert.deepEqual(
-      findWorkspacePackages(['!packages/excluded', 'packages/**', 'tools/cli'], packageJsonPaths),
+      findWorkspacePackages(
+        ['!packages/excluded', 'packages/*', 'packages/grp/*', 'tools/cli'],
+        packageJsonPaths,
+      ),
       ['packages/a', 'packages/grp', 'packages/grp/b', 'tools/cli'],
     );
   });
 
   it('never includes the root or node_modules', () => {
-    assert.deepEqual(findWorkspacePackages(['**'], packageJsonPaths), [
-      'packages/a',
-      'packages/excluded',
-      'packages/grp',
-      'packages/grp/b',
-      'tools/cli',
-      'tools/other',
-    ]);
+    assert.deepEqual(findWorkspacePackages(['.', 'packages/a/node_modules/*'], packageJsonPaths), []);
+  });
+
+  it('rejects an unsupported pattern', () => {
+    assert.throws(
+      () => findWorkspacePackages(['packages/**'], packageJsonPaths),
+      /Unsupported workspace pattern "packages\/\*\*"\./u,
+    );
   });
 });
 
