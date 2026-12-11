@@ -43,9 +43,7 @@ pnpm_version_supported() {
 # detect-package-manager.sh, with its +<hash> if that is one Corepack checks
 # the pnpm it downloads against (+sha<bits>.<hex>); other build metadata is
 # dropped, as Corepack would read it as a hash algorithm. Read from the file,
-# not with `pnpm --version`, which runs the pnpm that the checkout names (and
-# pnpm 11 loaded the repository's .pnpmfile.cjs for it, even with
-# --ignore-pnpmfile).
+# not with `pnpm --version`, which runs the pnpm that the checkout names.
 root_pnpm_version() {
   local spec version
   spec="$(jq --raw-output '.packageManager' package.json)"

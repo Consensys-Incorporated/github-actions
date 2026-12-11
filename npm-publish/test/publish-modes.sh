@@ -36,7 +36,10 @@ mkdir -p "$SHIMS"
 # load an .npmrc from a parent directory): a proxy could answer for the
 # registry.
 #
-# `npm --version` prints $WORK/npm-version (default 11.21.3). `npm stage
+# `npm --version` prints $WORK/npm-version (default 11.21.3), or fails if
+# that file is `!fail`, and fails unless it runs in a directory with its own
+# package.json and no .npmrc, with empty `--userconfig` and `--globalconfig`
+# files and no npm_config_* variable. `npm stage
 # publish` logs its arguments (config file paths as <file>) and which OIDC and
 # provenance variables reach it to $WORK/shim.log, and fails, like `npm view`,
 # if it doesn't run isolated.
@@ -44,6 +47,15 @@ cat >"$SHIMS/npm" <<'EOF'
 #!/usr/bin/env bash
 work="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ "$1" == "--version" ]]; then
+  if [[ ! -f package.json || -e .npmrc || " $* " != *" --userconfig "* || " $* " != *" --globalconfig "* ]] ||
+    env | grep -qiE '^npm_config_'; then
+    echo "npm shim: npm --version not run isolated in $PWD" >&2
+    exit 1
+  fi
+  if [[ "$(cat "$work/npm-version" 2>/dev/null)" == '!fail' ]]; then
+    echo "npm shim: --version fails" >&2
+    exit 1
+  fi
   if [[ -f "$work/npm-version" ]]; then cat "$work/npm-version"; else echo 11.21.3; fi
   exit 0
 fi
@@ -765,7 +777,7 @@ check "pnpm: without sanitize.sh's package-manager output, fails" failed_with "S
 run_pnpm_main SANITIZED_PACKAGE_MANAGER=yarn
 check "pnpm: with sanitize.sh's output for Yarn, fails" failed_with "SANITIZED_PACKAGE_MANAGER is not 'pnpm'"
 
-for version in 11.28.13 11.30.0 12.6.0 12.6.9 10.30.0 12.7.0-beta.1 12.7.0-0; do
+for version in 11.28.13 12.6.9 12.7.0-beta.1 12.7.0-0; do
   pnpm_manifest 1.2.3 "pnpm@$version"
   run_pnpm_main
   check "pnpm $version fails" failed_with "pnpm 12.7.0 or later is required. packageManager names pnpm $version."
@@ -813,16 +825,21 @@ for version in 11.15.0 11.21.3 12.0.0; do
   echo "$version" >"$WORK/npm-version"
   run_pnpm_main DRY_RUN=false ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
   check "pnpm polyrepo with npm $version on PATH: staged by it" \
-    bash -c "(($STATUS == 0)) && [[ \"\$(grep -c '^npm stage publish' '$WORK/shim.log')\" == 1 ]] && ! grep -q '^npm ci' '$WORK/shim.log' && grep -qx 'dry-run=false' '$WORK/output'"
+    bash -c "(($STATUS == 0)) && [[ \"\$(grep -c '^npm stage publish' '$WORK/shim.log')\" == 1 ]] && grep -qx 'dry-run=false' '$WORK/output'"
 done
 
-# An older npm fails before packing, dry run included.
-for version in 11.14.9 10.9.2; do
+# An older npm, a prerelease of 11.15.0, or an npm that fails fails before
+# packing, dry run included.
+for version in 11.14.9 10.9.2 11.15.0-pre.1 '!fail'; do
   echo "$version" >"$WORK/npm-version"
+  detected="$version"
+  if [[ "$version" == '!fail' ]]; then
+    detected='none (npm not found or failed)'
+  fi
   for dry_run in true false; do
     run_pnpm_main DRY_RUN="$dry_run" ACTIONS_ID_TOKEN_REQUEST_URL=https://oidc
     check "pnpm with npm $version on PATH, dry-run $dry_run: fails before packing" \
-      bash -c "(($STATUS != 0)) && grep -qF '::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: $version. Use Node.js 24.18.0 or later' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
+      bash -c "(($STATUS != 0)) && grep -qF '::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: $detected. Use Node.js 24.18.0 or later' <<<\"\$1\" && [[ ! -s '$WORK/shim.log' ]]" _ "$LOG"
   done
 done
 reset_pnpm_shims

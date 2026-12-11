@@ -450,16 +450,17 @@ jobs:
           done
           exit "$failed"
 
-  # The action with real pnpm, through Corepack, in a checkout that is not installed: only the pending public
-  # package is packed, with its `workspace:` and `catalog:` ranges replaced by
-  # versions, and pnpm installs nothing.
+  # The action with real pnpm, through Corepack, on the oldest supported pnpm
+  # and a later one, in a checkout that is not installed: only the pending
+  # public package is packed, with its `workspace:` and `catalog:` ranges
+  # replaced by versions, and pnpm installs nothing.
   pnpm-dry-run:
     name: pnpm dry run (${{ matrix.kind }}, pnpm ${{ matrix.pnpm }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        pnpm: ['12.26.0']
+        pnpm: ['12.7.0', '12.26.0']
         kind: [pnpm-monorepo, pnpm-polyrepo, pnpm-existing]
         include:
           - kind: pnpm-monorepo
@@ -524,7 +525,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pnpm: ['12.26.0']
+        pnpm: ['12.7.0', '12.26.0']
     env:
       CANARY_DIR: /tmp/canary
     steps:

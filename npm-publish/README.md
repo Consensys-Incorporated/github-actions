@@ -24,7 +24,8 @@ Versions:
 - pnpm 12.7.0 or later (see `PNPM_MINIMUM_VERSION` in [`scripts/pnpm.sh`](scripts/pnpm.sh) for
   why). A `pnpm-workspace.yaml` needs [mikefarah yq](https://github.com/mikefarah/yq) v4, which
   GitHub-hosted runners provide. The npm on `PATH` stages the packages, and must be 11.15.0 or
-  later, in dry runs too: Node.js 24.18.0 or later 24.x, or 26.3.0 or later, bundles it.
+  later on every pnpm run, dry runs and runs with nothing to publish included: Node.js 24.18.0 or
+  later 24.x, or 26.3.0 or later, bundles it.
 
 The dry run's `pkdiff` report needs npm 7 or later (Node 16 and later).
 

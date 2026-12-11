@@ -80,13 +80,22 @@ case "$PACKAGE_MANAGER" in
 
     # stage-publish.sh stages with the npm on PATH: `npm stage publish` needs
     # npm 11.15.0 or later. Checked for dry runs too, so that the dry-run job
-    # fails before the publish job's approval. In an empty environment, like
-    # the action's other npm commands.
-    npm_version="$(env -i PATH="$PATH" npm --version)"
-    IFS='.' read -r npm_major npm_minor _ <<<"$npm_version"
-    if [[ ! "$npm_major" =~ ^[0-9]+$ || ! "$npm_minor" =~ ^[0-9]+$ ]] ||
-      ((npm_major < 11 || (npm_major == 11 && npm_minor < 15))); then
-      echo "::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: $npm_version. Use Node.js 24.18.0 or later 24.x, or 26.3.0 or later, which bundle it."
+    # fails before the publish job's approval. Like stage-publish.sh, npm runs
+    # in an empty environment apart from PATH and a private HOME, with empty
+    # configuration files, in a private directory. A prerelease of 11.15.0
+    # precedes it, so is too old.
+    npm_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/npm-publish-npm-version.XXXXXX")"
+    : >"$npm_dir/user-npmrc"
+    : >"$npm_dir/global-npmrc"
+    echo '{}' >"$npm_dir/package.json"
+    npm_version="$(cd "$npm_dir" && env -i PATH="$PATH" HOME="$npm_dir" npm --version \
+      --userconfig "$npm_dir/user-npmrc" --globalconfig "$npm_dir/global-npmrc" 2>/dev/null)" || npm_version=""
+    rm -rf -- "$npm_dir"
+    IFS='.' read -r npm_major npm_minor npm_patch <<<"$npm_version"
+    if [[ ! "$npm_major" =~ ^[0-9]+$ || ! "$npm_minor" =~ ^[0-9]+$ || ! "$npm_patch" =~ ^[0-9]+ ]] ||
+      ((npm_major < 11 || (npm_major == 11 && npm_minor < 15))) ||
+      [[ "$npm_major.$npm_minor.$npm_patch" == 11.15.0?* ]]; then
+      echo "::error::npm 11.15.0 or later is required to stage pnpm packages. Detected version: ${npm_version:-none (npm not found or failed)}. Use Node.js 24.18.0 or later 24.x, or 26.3.0 or later, which bundle it."
       exit 1
     fi
     ;;
