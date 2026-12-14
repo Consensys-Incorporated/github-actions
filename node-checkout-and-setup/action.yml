@@ -193,7 +193,7 @@ runs:
     - name: Set up Node.js
       id: setup-node
       if: ${{ steps.try-skip-setup.outputs.cache-hit != 'true' }}
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version: ${{ steps.resolve-node-version.outputs.node-version }}
         package-manager-cache: false
@@ -226,7 +226,7 @@ runs:
     # Low-risk only.
     - name: Restore Yarn cache
       if: ${{ steps.try-skip-setup.outputs.cache-hit != 'true' && inputs.is-high-risk-environment == 'false' && steps.restore-node-modules.outputs.cache-hit != 'true' && inputs.skip-install != 'true' }}
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version: ${{ steps.setup-node.outputs.node-version }}
         cache: yarn
