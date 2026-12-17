@@ -43,8 +43,10 @@ Each action's README documents it; an action without one is linked to its `actio
 ## Reusable workflows
 
 - [`trivy`](.github/workflows/trivy.yml): scans the repository, or a published image, with Trivy
-  and uploads the results to the Security tab. Usage is in the file header. It replaces the
-  removed `trivy` and `trivy-update-cache` actions; callers delete their `trivy-cache.yml`.
+  and uploads the results to the Security tab. Push and scheduled runs fail on findings, unless
+  `report-only: true`, which is meant for onboarding a repository. Usage is in the file header. It
+  replaces the removed `trivy` and `trivy-update-cache` actions; callers delete their
+  `trivy-cache.yml`.
 - [`workflow-audit`](.github/workflows/workflow-audit.yml): fails when a `uses:` points at a
   commit that exists only in a fork (an impostor commit), at a tag or branch instead of a full SHA,
   or at a SHA whose version comment is wrong. Meant to be a required check. Usage is in the file
