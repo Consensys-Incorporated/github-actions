@@ -22,7 +22,7 @@ failures=0
 # sorted, or an error if environment.sh fails.
 yarn_environment() {
   # shellcheck disable=SC2016 # Expanded by the inner shell.
-  env -i PATH="$PATH" "$@" bash -euo pipefail -c '
+  env -i PATH="$PATH" PACKAGE_MANAGER=yarn "$@" bash -euo pipefail -c '
     source "$1"
     env | grep -i "^yarn_" | LC_ALL=C sort || true
   ' _ "$ENVIRONMENT_SCRIPT" || echo "environment.sh failed with exit code $?"
@@ -83,11 +83,84 @@ check "no YARN_* variables: succeeds" \
 
 # Variables that merely contain YARN_ are left alone.
 # shellcheck disable=SC2016 # Expanded by the inner shell.
-actual="$(env -i PATH="$PATH" MY_YARN_SETTING=1 bash -euo pipefail -c '
+actual="$(env -i PATH="$PATH" PACKAGE_MANAGER=yarn MY_YARN_SETTING=1 bash -euo pipefail -c '
   source "$1"
   printf "%s" "${MY_YARN_SETTING:-}"
 ' _ "$ENVIRONMENT_SCRIPT" || echo "environment.sh failed with exit code $?")"
 check "other variables are kept" "1" "$actual"
+
+# pnpm_environment <package manager> [VAR=value...]: like yarn_environment,
+# with PACKAGE_MANAGER set, and prints the pnpm_config_* and npm_config_*
+# variables left, in any case.
+pnpm_environment() {
+  local package_manager="$1"
+  shift
+  # shellcheck disable=SC2016 # Expanded by the inner shell.
+  env -i PATH="$PATH" PACKAGE_MANAGER="$package_manager" "$@" bash -euo pipefail -c '
+    source "$1"
+    env | grep -iE "^(pnpm|npm)_config_" | LC_ALL=C sort || true
+  ' _ "$ENVIRONMENT_SCRIPT" || echo "environment.sh failed with exit code $?"
+}
+
+# Each of these changes where pnpm publishes, or what code it runs.
+pnpm_hostile=(
+  PNPM_CONFIG_REGISTRY=https://example.invalid
+  PNPM_CONFIG_PNPMFILE=/tmp/canary.cjs
+  pnpm_config_pnpmfile=/tmp/canary.cjs
+  PNPM_CONFIG_GLOBAL_PNPMFILE=/tmp/canary.cjs
+  pnpm_config_ignore_pnpmfile=false
+  Pnpm_Config_Ignore_Scripts=false
+  npm_config_registry=https://example.invalid
+  NPM_CONFIG_USERCONFIG=/tmp/npmrc
+  npm_config_global_pnpmfile=/tmp/canary.cjs
+)
+
+check "pnpm: PNPM_CONFIG_* and npm_config_* variables are unset, in any case" \
+  "" "$(pnpm_environment pnpm "${pnpm_hostile[@]}")"
+
+check "pnpm: YARN_* variables are unset too, the action's own kept" \
+  "$(printf '%s\n' "${kept[@]}")" \
+  "$(yarn_environment PACKAGE_MANAGER=pnpm "${hostile[@]}" "${kept[@]}")"
+
+check "Yarn: PNPM_CONFIG_* and npm_config_* variables are kept" \
+  "$(printf '%s\n' "${pnpm_hostile[@]}" | LC_ALL=C sort)" \
+  "$(pnpm_environment yarn "${pnpm_hostile[@]}")"
+
+check "an unsupported package manager fails" \
+  "::error::Unsupported package manager: npm"$'\n'"environment.sh failed with exit code 1" \
+  "$(pnpm_environment npm 2>&1)"
+
+# shellcheck disable=SC2016 # Expanded by the inner shell.
+actual="$(env -i PATH="$PATH" bash -euo pipefail -c 'source "$1"' _ "$ENVIRONMENT_SCRIPT" 2>&1 || echo "failed")"
+check "PACKAGE_MANAGER unset fails" "true" "$([[ "$actual" == *"PACKAGE_MANAGER must be set"*failed ]] && echo true)"
+
+# bash can't unset variables whose names aren't valid shell names, such as
+# npm_config_@scope:registry, but passes them on to child processes. run_pnpm
+# (pnpm.sh) runs pnpm with an empty environment, so pnpm doesn't see them.
+SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/npm-publish-env-shim.XXXXXX")"
+cat >"$SHIM_DIR/corepack" <<'EOF'
+#!/usr/bin/env bash
+env | grep -iE '^(pnpm|npm|yarn)_|^NODE_OPTIONS=|^HOME=|^COREPACK_ENV_FILE=|^HTTPS_PROXY=' | sed "s|^HOME=$TMPDIR/npm-publish-pnpm-home\..*|HOME=private|" | LC_ALL=C sort
+echo "args: $*"
+EOF
+chmod +x "$SHIM_DIR/corepack"
+# Control: bash passes them on.
+# shellcheck disable=SC2016 # Expanded by the inner shell.
+actual="$(env -i PATH="$SHIM_DIR:$PATH" 'npm_config_@scope:registry=https://example.invalid' PACKAGE_MANAGER=pnpm \
+  bash -c 'source "$1"; corepack' _ "$ENVIRONMENT_SCRIPT" 2>&1 | grep -c '^npm_config_@scope:registry=' || true)"
+check "control: environment.sh leaves npm_config_@scope:registry to child processes" "1" "$actual"
+# shellcheck disable=SC2016 # Expanded by the inner shell.
+actual="$(env -i PATH="$SHIM_DIR:$PATH" HOME="$SHIM_DIR" TMPDIR="$SHIM_DIR" PACKAGE_MANAGER=pnpm \
+  'npm_config_@scope:registry=https://example.invalid' 'pnpm_config_@scope:registry=https://example.invalid' \
+  NODE_OPTIONS=--require=/tmp/canary.cjs HTTPS_PROXY=http://proxy.example:8080 bash -euo pipefail -c '
+    source "$1"
+    source "$2"
+    ROOT_PNPM_VERSION=12.26.0 run_pnpm pack --json
+  ' _ "$ENVIRONMENT_SCRIPT" "$ACTION_DIR/scripts/pnpm.sh" 2>&1 || echo "run_pnpm failed with exit code $?")"
+check "run_pnpm: pnpm sees no invalid-named npm_config_/pnpm_config_ variables or NODE_OPTIONS; gets a private HOME and the proxy" \
+  "COREPACK_ENV_FILE=0"$'\n'"HOME=private"$'\n'"HTTPS_PROXY=http://proxy.example:8080"$'\n'"args: pnpm@12.26.0 pack --json" \
+  "$actual"
+rm -r "$SHIM_DIR"
 
 # With real Corepack: a `.corepack.env` in the project can allow a URL as the
 # `packageManager`, so that `yarn` would download and run any script.
@@ -99,7 +172,7 @@ echo 'COREPACK_ENABLE_UNSAFE_CUSTOM_URLS=1' >"$PROJECT/.corepack.env"
 # after sourcing the given script if any, and prints its output.
 corepack_yarn() {
   # shellcheck disable=SC2016 # Expanded by the inner shell.
-  (cd "$PROJECT" && env -i PATH="$PATH" HOME="$PROJECT" COREPACK_HOME="$PROJECT/corepack" bash -c '
+  (cd "$PROJECT" && env -i PATH="$PATH" HOME="$PROJECT" COREPACK_HOME="$PROJECT/corepack" PACKAGE_MANAGER=yarn bash -c '
     if [[ -n "$1" ]]; then source "$1"; fi
     corepack yarn --version 2>&1
   ' _ "$@" || true)

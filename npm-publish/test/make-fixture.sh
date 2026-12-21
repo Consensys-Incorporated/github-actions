@@ -28,12 +28,54 @@
 #                creates packages/new/npm-script-ran
 #   workspace-dev-engines
 #                the same, with `devEngines.packageManager`
+#
+# The pnpm kinds create a pnpm project (packageManager pnpm@12.26.0, or
+# pnpm@$FIXTURE_PNPM_VERSION) and don't install it: the publish job doesn't
+# install either. Their pnpm-workspace.yaml lists `packages/*` and excludes
+# `!packages/excluded`, which holds a public package on npm at a version that
+# is not (is-odd@999.0.0), so that an exclusion that doesn't apply gets it
+# packed.
+#
+#   pnpm-monorepo
+#                as monorepo; the pending package depends on the published
+#                one with `workspace:^` and on is-number with `catalog:`
+#   pnpm-new     pnpm-monorepo, plus a public package that has never been
+#                published
+#   pnpm-existing
+#                as existing
+#   pnpm-polyrepo
+#                as polyrepo, with a `catalog:` dependency and a
+#                pnpm-workspace.yaml with a catalog and no packages
+#   pnpm-registry
+#                pnpm-monorepo; the pending package's publishConfig.registry
+#                is another registry
+#   pnpm-scope-registry
+#                pnpm-monorepo; .npmrc sets the pending package's scope's
+#                registry to another registry
+#   pnpm-publish-config-scope-registry
+#                pnpm-monorepo; the pending package's publishConfig sets its
+#                scope's registry to another registry
+#   pnpm-directory
+#                pnpm-monorepo; the pending package sets
+#                publishConfig.directory
+#   pnpm-old     pnpm-monorepo with pnpm 12.6.0
+#   pnpm-workspace-pnpm
+#                pnpm-monorepo, plus a public package whose `packageManager`
+#                names pnpm
+#   pnpm-canary  pnpm-monorepo whose .pnpmfile.cjs, lifecycle scripts, and
+#                $CANARY_DIR/env-pnpmfile.cjs (for PNPM_CONFIG_PNPMFILE) write
+#                marker files to $CANARY_DIR; whose .npmrc sets the registry
+#                to https://example.invalid/; and whose pnpm-workspace.yaml
+#                sets ignoreScripts: false and lists a config dependency
 
 set -euo pipefail
 
 kind="$1"
 dir="$2"
 YARN_VERSION=4.18.1
+# The version node-checkout-and-setup's pnpm fixture uses, unless
+# FIXTURE_PNPM_VERSION is set (not for pnpm-old).
+PNPM_VERSION="${FIXTURE_PNPM_VERSION:-12.26.0}"
 NEW_PACKAGE_SCOPE="@consensys-incorporated-test"
 # On npm, at no version as high as this. The action only packs it: no fixture
 # job can publish.
@@ -60,6 +102,41 @@ pkg() {
 
 yarnrc() {
   printf 'nodeLinker: node-modules\nenableTelemetry: false\n' >.yarnrc.yml
+}
+
+pnpm_root_manifest() {
+  local pnpm_version="${1:-$PNPM_VERSION}"
+  jq -n --arg pnpm "pnpm@$pnpm_version" '{
+    name: "npm-publish-fixture", version: "1.0.0", private: true, packageManager: $pnpm
+  }' >package.json
+}
+
+# pnpm_monorepo [<pnpm version>]: the pnpm-monorepo fixture.
+pnpm_monorepo() {
+  pnpm_root_manifest "$@"
+  cat >pnpm-workspace.yaml <<'EOF'
+packages:
+  - packages/*
+  - '!packages/excluded'
+catalog:
+  is-number: ^7.0.0
+EOF
+  pkg packages/pending "$(jq -n --arg name "$PENDING_PACKAGE" --arg version "$PENDING_VERSION" '{
+    name: $name, version: $version,
+    dependencies: {"left-pad": "workspace:^", "is-number": "catalog:"}
+  }')"
+  pkg packages/published '{"name": "left-pad", "version": "1.3.0"}'
+  pkg packages/private '{"name": "private-package", "version": "1.0.0", "private": true}'
+  pkg packages/unversioned "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-b\", \"version\": \"0.0.0\"}"
+  pkg packages/excluded '{"name": "is-odd", "version": "999.0.0"}'
+}
+
+# set_manifest <path> <jq args...>: changes the package.json in <path> with jq.
+set_manifest() {
+  local path="$1" manifest
+  shift
+  manifest="$(jq "$@" "$path/package.json")"
+  echo "$manifest" >"$path/package.json"
 }
 
 case "$kind" in
@@ -143,6 +220,96 @@ EOF
       }
     }')"
     ;;
+  pnpm-monorepo | pnpm-new | pnpm-registry | pnpm-scope-registry | pnpm-publish-config-scope-registry | \
+    pnpm-directory | pnpm-workspace-pnpm | pnpm-canary)
+    pnpm_monorepo
+    scope="${PENDING_PACKAGE%%/*}"
+    case "$kind" in
+      pnpm-new)
+        pkg packages/new "{\"name\": \"$NEW_PACKAGE_SCOPE/npm-publish-fixture-a\", \"version\": \"1.0.0\"}"
+        ;;
+      # In each of these, the pending package would be packed without the
+      # sanitize step's check.
+      pnpm-registry)
+        set_manifest packages/pending '.publishConfig = {registry: "https://npm.example.com/"}'
+        ;;
+      pnpm-scope-registry)
+        # Another scope's registry is allowed.
+        printf '@unrelated:registry=https://npm.example.com/\n%s:registry = "https://npm.example.com/"\n' "$scope" >.npmrc
+        ;;
+      pnpm-publish-config-scope-registry)
+        # shellcheck disable=SC2016 # A jq program.
+        set_manifest packages/pending --arg key "$scope:registry" '.publishConfig = {($key): "https://npm.example.com/"}'
+        ;;
+      pnpm-directory)
+        mkdir -p packages/pending/dist
+        cp packages/pending/package.json packages/pending/dist/
+        set_manifest packages/pending '.publishConfig = {directory: "dist"}'
+        ;;
+      pnpm-workspace-pnpm)
+        pkg packages/new "$(jq -n --arg name "$NEW_PACKAGE_SCOPE/npm-publish-fixture-a" '{
+          name: $name, version: "1.0.0", packageManager: "pnpm@12.7.0"
+        }')"
+        ;;
+      pnpm-canary)
+        : "${CANARY_DIR:?}"
+        mkdir -p "$CANARY_DIR"
+        # marker <name>: prints JavaScript that writes $CANARY_DIR/<name>.
+        marker() {
+          printf 'require("fs").writeFileSync(%s, "ran");\n' "$(jq -n --arg path "$CANARY_DIR/$1" '$path')"
+        }
+        {
+          marker pnpmfile
+          echo 'module.exports = { hooks: { beforePacking(pkg) {'
+          marker beforePacking
+          echo 'pkg.canary = true; return pkg; } } };'
+        } >.pnpmfile.cjs
+        marker env-pnpmfile >"$CANARY_DIR/env-pnpmfile.cjs"
+        scripts='{}'
+        for script in prepublish prepublishOnly prepack postpack prepare publish postpublish; do
+          scripts="$(jq --arg script "$script" --arg dir "$CANARY_DIR" '. + {($script): ("touch " + $dir + "/" + $script)}' <<<"$scripts")"
+        done
+        # shellcheck disable=SC2016 # A jq program.
+        set_manifest packages/pending --argjson scripts "$scripts" '.scripts = $scripts'
+
+        # Controls: without the action, pnpm loads .pnpmfile.cjs, and the
+        # pnpmfile PNPM_CONFIG_PNPMFILE names, and runs lifecycle scripts while
+        # packing, or the canary proves nothing. Corepack must already be
+        # enabled.
+        (cd packages/pending && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm pack --dry-run >/dev/null)
+        test -e "$CANARY_DIR/pnpmfile"
+        test -e "$CANARY_DIR/prepack"
+        (cd packages/pending && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PNPM_CONFIG_PNPMFILE="$CANARY_DIR/env-pnpmfile.cjs" \
+          pnpm pack --dry-run >/dev/null)
+        test -e "$CANARY_DIR/env-pnpmfile"
+        find "$CANARY_DIR" -mindepth 1 ! -name env-pnpmfile.cjs -delete
+
+        # After the controls: pnpm 12's launcher downloads its native binary
+        # from .npmrc's registry, and pnpm would install the config dependency
+        # from it, before any command.
+        printf 'registry=https://example.invalid/\nignore-scripts=false\n' >.npmrc
+        cat >>pnpm-workspace.yaml <<'EOF'
+ignoreScripts: false
+configDependencies:
+  left-pad: "1.3.0+sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEWuxs/x6V0XKdA2ycv7rsbfhYm9ICpzTbkS3BOnB6P6Q5g=="
+EOF
+        ;;
+    esac
+    ;;
+  pnpm-old)
+    pnpm_monorepo 12.6.0
+    ;;
+  pnpm-existing)
+    pnpm_root_manifest
+    printf 'packages:\n  - packages/*\n' >pnpm-workspace.yaml
+    pkg packages/published '{"name": "left-pad", "version": "999.0.0"}'
+    ;;
+  pnpm-polyrepo)
+    jq -n --arg pnpm "pnpm@$PNPM_VERSION" --arg name "$PENDING_PACKAGE" --arg version "$PENDING_VERSION" \
+      '{name: $name, version: $version, packageManager: $pnpm, dependencies: {"is-number": "catalog:"}}' >package.json
+    echo "module.exports = 1;" >index.js
+    printf 'catalog:\n  is-number: ^7.0.0\n' >pnpm-workspace.yaml
+    ;;
   *)
     echo "Unknown fixture kind: $kind" >&2
     exit 1
@@ -150,6 +317,11 @@ EOF
 esac
 
 git init -q
+
+# Not installed, as in the publish job.
+if [[ "$kind" == pnpm-* ]]; then
+  exit 0
+fi
 # Corepack must already be enabled, as after node-checkout-and-setup.
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn install --no-immutable
 
