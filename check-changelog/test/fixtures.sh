@@ -23,6 +23,10 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 BASE_BRANCH=main
 
+# Every fixture's root package.json names its package manager, which the check
+# requires.
+YARN="yarn@4.19.0"
+
 # Content of files outside the fixture repositories, which the output must
 # never show. Short enough to fit in the snippet of a JSON parse error.
 SECRET="LEAK-6f1d"
@@ -79,7 +83,9 @@ new_repo() {
 # origin, with a feature branch checked out.
 monorepo() {
   new_repo "$1"
-  jq -n '{name: "root", version: "1.0.0", private: true, workspaces: ["packages/*"]}' >package.json
+  jq -n --arg pm "$YARN" \
+    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/*"]}' \
+    >package.json
   for pkg in pub other; do
     mkdir -p "packages/$pkg/src"
     package_json "$pkg" 1.0.0 false >"packages/$pkg/package.json"
@@ -99,7 +105,7 @@ monorepo() {
 # Creates <dir>: a single-package repository (no workspaces).
 single_repo() {
   new_repo "$1"
-  package_json single 1.0.0 false >package.json
+  package_json single 1.0.0 false | jq --arg pm "$YARN" '.packageManager = $pm' >package.json
   changelog "" >CHANGELOG.md
   git add -A
   git commit -q -m base
@@ -239,12 +245,13 @@ case_deleted_package() {
   expect pass "public package deleted" "Skipping packages/other: its package.json was deleted"
 }
 
-# Only <root>/* patterns are supported: with packages/*/*, a file maps to
-# packages/group, which has no package.json, so the check fails rather than
-# skipping it.
+# With packages/group/*, a file maps to packages/group/foo, not to
+# packages/group, which has no package.json.
 case_nested_workspace_pattern() {
   new_repo "$WORK/nested-workspace-pattern"
-  jq -n '{name: "root", version: "1.0.0", private: true, workspaces: ["packages/*/*"]}' >package.json
+  jq -n --arg pm "$YARN" \
+    '{name: "root", version: "1.0.0", private: true, packageManager: $pm, workspaces: ["packages/group/*"]}' \
+    >package.json
   mkdir -p packages/group/foo/src
   package_json foo 1.0.0 false >packages/group/foo/package.json
   changelog "" >packages/group/foo/CHANGELOG.md
@@ -255,8 +262,300 @@ case_nested_workspace_pattern() {
   echo "export const y = 2;" >>packages/group/foo/src/index.ts
   changelog "$entry" >packages/group/foo/CHANGELOG.md
   commit
-  expect fail "packages/*/* workspace pattern" \
-    "maps to packages/group, which has no package.json" "Only workspace patterns of the form <root>/* are supported"
+  expect pass "packages/group/* workspace pattern" \
+    "CHANGELOG.md for packages/group/foo has been correctly updated."
+}
+
+# A ! pattern excludes packages wherever it is in the list.
+# yarn_exclusion <dir> <workspaces JSON>
+yarn_exclusion() {
+  monorepo "$1"
+  jq --argjson ws "$2" '.workspaces = $ws' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  commit
+  publish_base
+  echo "export const y = 2;" >>packages/other/src/index.ts
+  commit
+}
+
+case_yarn_exclusion_after() {
+  yarn_exclusion "$WORK/yarn-exclusion-after" '["packages/*", "!packages/other"]'
+  expect pass "Yarn: change in a package excluded by a later ! pattern" "No package code changes detected"
+}
+
+case_yarn_exclusion_before() {
+  yarn_exclusion "$WORK/yarn-exclusion-before" '["!packages/other", "packages/*"]'
+  expect pass "Yarn: change in a package excluded by an earlier ! pattern" "No package code changes detected"
+}
+
+case_yarn_exclusion_other_package() {
+  yarn_exclusion "$WORK/yarn-exclusion-other-package" '["packages/*", "!packages/other"]'
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  commit
+  expect fail "Yarn: ! pattern excludes only the packages it matches" \
+    "Changelog check failed for package packages/pub"
+}
+
+# A lockfile inside a package, as with pnpm's shared-workspace-lockfile=false.
+case_package_lockfiles_only() {
+  monorepo "$WORK/package-lockfiles-only"
+  for lockfile in pnpm-lock.yaml yarn.lock package-lock.json npm-shrinkwrap.json bun.lock; do
+    echo "# lockfile" >"packages/pub/$lockfile"
+  done
+  commit
+  expect pass "change only in lockfiles inside a package" "No package code changes detected"
+}
+
+# Patterns that match no package are a mistake, not a single package.
+case_patterns_match_no_package() {
+  monorepo "$WORK/patterns-match-no-package"
+  jq '.workspaces = ["apps/*"]' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  changelog "$entry" >CHANGELOG.md
+  commit
+  expect fail "workspace patterns that match no package" "The workspace patterns match no package."
+}
+
+case_yarn_workspaces_object_form() {
+  monorepo "$WORK/yarn-workspaces-object-form"
+  jq '.workspaces = {packages: .workspaces}' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect fail "Yarn: workspaces object form" \
+    'The object form, {"packages": [...]}, is not supported'
+}
+
+case_unsupported_package_manager() {
+  monorepo "$WORK/unsupported-package-manager"
+  jq '.packageManager = "bun@1.3.0"' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  commit
+  expect fail "unsupported packageManager" "Unsupported packageManager 'bun' in package.json"
+}
+
+# The packageManager field is required, with an exact version. A change that
+# would pass with a valid field fails without one.
+# set_package_manager <jq filter>: applies the filter to the root package.json
+# and commits it on the feature branch, with a change and its entry.
+set_package_manager() {
+  jq "$1" package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+}
+
+missing_package_manager="The packageManager field in package.json is missing, empty or not a string."
+
+case_package_manager_missing() {
+  monorepo "$WORK/package-manager-missing"
+  set_package_manager 'del(.packageManager)'
+  expect fail "Yarn: packageManager missing" "$missing_package_manager" '"packageManager": "pnpm@<version>"'
+}
+
+case_package_manager_bare_name() {
+  monorepo "$WORK/package-manager-bare-name"
+  set_package_manager '.packageManager = "yarn"'
+  expect fail "packageManager without a version" \
+    "The packageManager field in package.json must be yarn@<version>" '"packageManager": "yarn@<version>"'
+}
+
+case_package_manager_hash() {
+  monorepo "$WORK/package-manager-hash"
+  set_package_manager '.packageManager = "yarn@4.19.0+sha512.0123abcd"'
+  expect pass "packageManager with a hash" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+# Creates <dir>: a pnpm workspace with the given pnpm-workspace.yaml, committed
+# on the base branch, with a feature branch checked out. Its packages, all
+# public: packages/pub, packages/group, packages/group/inner (nested in
+# packages/group), packages/excluded and tools/cli. The root has a
+# CHANGELOG.md, for single-package mode.
+# pnpm_monorepo <dir> <pnpm-workspace.yaml contents>
+pnpm_monorepo() {
+  new_repo "$1"
+  jq -n '{name: "root", version: "1.0.0", private: true, packageManager: "pnpm@12.26.0"}' \
+    >package.json
+  printf '%s\n' "$2" >pnpm-workspace.yaml
+  changelog "" >CHANGELOG.md
+  for pkg in packages/pub packages/group packages/group/inner packages/excluded tools/cli; do
+    mkdir -p "$pkg/src"
+    package_json "$(basename "$pkg")" 1.0.0 false >"$pkg/package.json"
+    changelog "" >"$pkg/CHANGELOG.md"
+    echo "export const x = 1;" >"$pkg/src/index.ts"
+  done
+  commit
+  publish_base
+  git checkout -q -b feature
+}
+
+# The ! pattern comes first: pnpm applies it wherever it is.
+PNPM_WORKSPACE="packages:
+  - '!packages/excluded'
+  - 'packages/*'
+  - 'packages/group/*'
+  - tools/cli"
+
+case_pnpm_with_entry() {
+  pnpm_monorepo "$WORK/pnpm-with-entry" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect pass "pnpm: code change with Unreleased entry" \
+    "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+case_pnpm_without_entry() {
+  pnpm_monorepo "$WORK/pnpm-without-entry" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  # The root changelog doesn't count for a package.
+  changelog "$entry" >CHANGELOG.md
+  commit
+  expect fail "pnpm: code change without entry" "Changelog check failed for package packages/pub"
+}
+
+# packages/group/* includes packages/group/inner, and a file there belongs to
+# it, not to packages/group.
+case_pnpm_nested_package() {
+  pnpm_monorepo "$WORK/pnpm-nested-package" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>packages/group/inner/src/index.ts
+  changelog "$entry" >packages/group/inner/CHANGELOG.md
+  commit
+  expect pass "pnpm: change in a nested package, entry only there" \
+    "CHANGELOG.md for packages/group/inner has been correctly updated."
+}
+
+case_pnpm_nested_package_without_entry() {
+  pnpm_monorepo "$WORK/pnpm-nested-package-without-entry" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>packages/group/inner/src/index.ts
+  changelog "$entry" >packages/group/CHANGELOG.md
+  commit
+  expect fail "pnpm: change in a nested package, entry only in the enclosing package" \
+    "Changelog check failed for package packages/group/inner"
+}
+
+case_pnpm_exact_path() {
+  pnpm_monorepo "$WORK/pnpm-exact-path" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>tools/cli/src/index.ts
+  commit
+  expect fail "pnpm: change in a package listed by exact path, without entry" \
+    "Changelog check failed for package tools/cli"
+}
+
+case_pnpm_excluded_package() {
+  pnpm_monorepo "$WORK/pnpm-excluded-package" "$PNPM_WORKSPACE"
+  echo "export const y = 2;" >>packages/excluded/src/index.ts
+  commit
+  expect pass "pnpm: change in a package excluded by a ! pattern" \
+    "No package code changes detected"
+}
+
+case_pnpm_package_lockfile_only() {
+  pnpm_monorepo "$WORK/pnpm-package-lockfile-only" "$PNPM_WORKSPACE"
+  echo "lockfileVersion: '9.0'" >packages/pub/pnpm-lock.yaml
+  commit
+  expect pass "pnpm: change only in a package's pnpm-lock.yaml" "No package code changes detected"
+}
+
+# Without a non-empty packages list, the root is the only package.
+# pnpm_single <dir> <pnpm-workspace.yaml contents>
+pnpm_single() {
+  pnpm_monorepo "$1" "$2"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >CHANGELOG.md
+  commit
+}
+
+case_pnpm_settings_only() {
+  pnpm_single "$WORK/pnpm-settings-only" "catalog:
+  some-dep: ^1.0.0
+onlyBuiltDependencies:
+  - esbuild"
+  expect pass "pnpm: pnpm-workspace.yaml without packages" "single-repo mode"
+}
+
+case_pnpm_empty_packages() {
+  pnpm_single "$WORK/pnpm-empty-packages" "packages: []"
+  expect pass "pnpm: pnpm-workspace.yaml with packages: []" "single-repo mode"
+}
+
+case_pnpm_no_workspace_file() {
+  pnpm_single "$WORK/pnpm-no-workspace-file" ""
+  git rm -q pnpm-workspace.yaml
+  commit
+  expect pass "pnpm: no pnpm-workspace.yaml" "single-repo mode"
+}
+
+case_pnpm_root_only_packages() {
+  pnpm_monorepo "$WORK/pnpm-root-only-packages" "packages: ['.']"
+  echo "x" >index.js
+  commit
+  expect fail "pnpm: packages lists only the root, without entry" \
+    "name only the root" "single-repo mode" '"Unreleased" section'
+}
+
+# Deleting a nested package's package.json folds its files into the enclosing
+# package, so a file still there counts as a change to that package.
+case_pnpm_nested_package_folded() {
+  pnpm_monorepo "$WORK/pnpm-nested-package-folded" "$PNPM_WORKSPACE"
+  git rm -q packages/group/inner/package.json packages/group/inner/CHANGELOG.md
+  echo "export const y = 2;" >>packages/group/inner/src/index.ts
+  commit
+  expect fail "pnpm: nested package folded into the enclosing one, without entry" \
+    "Skipping packages/group/inner: its package.json was deleted" \
+    "Changelog check failed for package packages/group"
+}
+
+case_pnpm_single_without_entry() {
+  pnpm_monorepo "$WORK/pnpm-single-without-entry" "catalog: {}"
+  echo "x" >index.js
+  commit
+  expect fail "pnpm: single package without entry" "single-repo mode" '"Unreleased" section'
+}
+
+# Like pnpm, the check ignores the workspaces field: with it, packages/pub
+# would not be a package, and the root CHANGELOG.md has no entry.
+case_pnpm_with_workspaces_field() {
+  pnpm_monorepo "$WORK/pnpm-with-workspaces-field" "$PNPM_WORKSPACE"
+  jq '.workspaces = ["tools/*"]' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect pass "pnpm: the workspaces field is ignored" \
+    "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+# The object form, which fails under Yarn, is ignored too.
+case_pnpm_with_workspaces_object() {
+  pnpm_monorepo "$WORK/pnpm-with-workspaces-object" "$PNPM_WORKSPACE"
+  jq '.workspaces = {packages: ["tools/*"]}' package.json >package.json.tmp
+  mv package.json.tmp package.json
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect pass "pnpm: the workspaces object form is ignored" \
+    "monorepo mode" "CHANGELOG.md for packages/pub has been correctly updated."
+}
+
+case_pnpm_unsupported_pattern() {
+  pnpm_monorepo "$WORK/pnpm-unsupported-pattern" "packages:
+  - 'packages/**'"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  changelog "$entry" >packages/pub/CHANGELOG.md
+  commit
+  expect fail "pnpm: unsupported workspace pattern" \
+    'Unsupported workspace pattern "packages/**".'
+}
+
+case_pnpm_packages_not_a_list() {
+  pnpm_monorepo "$WORK/pnpm-packages-not-a-list" "packages: packages/*"
+  echo "export const y = 2;" >>packages/pub/src/index.ts
+  commit
+  expect fail "pnpm: packages is not a list" \
+    "The packages key in pnpm-workspace.yaml must be a list of strings."
 }
 
 case_workflows_only() {
@@ -514,6 +813,13 @@ case_symlinked_root_package_json() {
   changelog "$entry" >CHANGELOG.md
   commit
   expect fail "root package.json is a symbolic link" "package.json is a symbolic link"
+}
+
+case_symlinked_pnpm_workspace() {
+  pnpm_monorepo "$WORK/symlinked-pnpm-workspace" "$PNPM_WORKSPACE"
+  ln -sf "$(secret_file pnpm-workspace.yaml "packages: [$SECRET")" pnpm-workspace.yaml
+  commit
+  expect fail "pnpm-workspace.yaml is a symbolic link" "pnpm-workspace.yaml is a symbolic link"
 }
 
 case_symlinked_package_json() {
