@@ -7,6 +7,14 @@
 # introduces. Every other event also fails the run when a finding at
 # `severity` remains, and a scheduled run then posts to Slack.
 #
+# Set `report-only: true` while onboarding a repository: push and scheduled
+# runs still upload and list the findings, with a warning, but pass. Remove it
+# once the existing findings are fixed or suppressed. A scheduled run that
+# fails for another reason, such as a failed DB download, still posts to Slack.
+#
+# Repositories with GitHub secret scanning can pass `scanners: vuln,misconfig`
+# and leave secrets to it.
+#
 # The job runs in the calling repository, in the environment named by the
 # `environment` input (default `security`). Each calling repository stores the
 # incoming webhook for its own channel as a SLACK_WEBHOOK secret in that
@@ -52,6 +60,8 @@
 #       uses: Consensys-Incorporated/github-actions/.github/workflows/trivy.yml@<sha> # <version>
 #       with:
 #         environment: security
+#         # While onboarding; remove to fail on findings.
+#         report-only: true
 #       secrets:
 #         SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
 
@@ -104,6 +114,10 @@ on:
         description: "Environment in the calling repository that holds the SLACK_WEBHOOK secret"
         type: string
         default: 'security'
+      report-only:
+        description: 'Upload and list findings without failing push or scheduled runs'
+        type: boolean
+        default: false
     secrets:
       SLACK_WEBHOOK:
         description: 'Incoming webhook notified when a scheduled scan fails; the value comes from the environment input'
@@ -161,7 +175,8 @@ jobs:
         env:
           SARIF: ${{ runner.temp }}/trivy-results.sarif
           SEVERITY: ${{ inputs.severity }}
-          ENFORCE: ${{ github.event_name != 'pull_request' }}
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          REPORT_ONLY: ${{ inputs.report-only }}
           ALERTS_URL: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning?query=tool%3ATrivy+is%3Aopen
         run: |
           count=$(jq '[.runs[].results[]?] | length' "$SARIF")
@@ -170,10 +185,15 @@ jobs:
             echo
             echo "[Open Trivy alerts](${ALERTS_URL})"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$count" -gt 0 ] && [ "$ENFORCE" = "true" ]; then
-            echo "::error::Trivy found ${count} finding(s) at ${SEVERITY}: ${ALERTS_URL}"
-            exit 1
+          if [ "$count" -eq 0 ] || [ "$IS_PULL_REQUEST" = "true" ]; then
+            exit 0
           fi
+          if [ "$REPORT_ONLY" = "true" ]; then
+            echo "::warning::Trivy found ${count} finding(s) at ${SEVERITY}; report-only, so the run passes: ${ALERTS_URL}"
+            exit 0
+          fi
+          echo "::error::Trivy found ${count} finding(s) at ${SEVERITY}: ${ALERTS_URL}"
+          exit 1
 
       - name: Notify Slack
         if: failure() && github.event_name == 'schedule'
